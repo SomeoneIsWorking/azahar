@@ -55,6 +55,10 @@ public:
     /// This is called to notify the rendering backend of a surface change
     void NotifySurfaceChanged();
 
+    /// Waits for queued frames to present, then destroys the swapchain; the next frame
+    /// presented makes it again.
+    void ReleaseSwapchain();
+
     [[nodiscard]] vk::RenderPass Renderpass() const noexcept {
         return present_renderpass;
     }

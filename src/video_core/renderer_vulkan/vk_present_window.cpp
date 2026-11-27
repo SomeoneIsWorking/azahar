@@ -344,6 +344,14 @@ void PresentWindow::PresentThread(std::stop_token token) {
     }
 }
 
+void PresentWindow::ReleaseSwapchain() {
+    WaitPresent();
+    std::scoped_lock swapchain_lock{swapchain_mutex};
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    graphics_queue.waitIdle();
+    swapchain.Destroy();
+}
+
 void PresentWindow::NotifySurfaceChanged() {
 #ifdef ANDROID
     std::scoped_lock lock{recreate_surface_mutex};

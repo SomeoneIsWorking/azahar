@@ -64,6 +64,10 @@ public:
     // if second == true then it is the second screen
     virtual void NotifySurfaceChanged(bool second) {}
 
+    /// Gives up the window's swapchains, so the frontend can draw there while
+    /// present_to_window is off; the next frame presented makes them again.
+    virtual void ReleaseWindow() {}
+
     /// Returns the resolution scale factor relative to the native 3DS screen resolution
     u32 GetResolutionScaleFactor();
 

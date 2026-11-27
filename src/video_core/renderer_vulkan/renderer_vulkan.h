@@ -79,6 +79,7 @@ public:
     }
 
     void NotifySurfaceChanged(bool second) override;
+    void ReleaseWindow() override;
 
     void SwapBuffers() override;
     void TryPresent(int timeout_ms, bool is_secondary) override {}

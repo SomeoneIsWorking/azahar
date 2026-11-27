@@ -267,6 +267,13 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
     });
 }
 
+void RendererVulkan::ReleaseWindow() {
+    main_present_window.ReleaseSwapchain();
+    if (secondary_present_window_ptr) {
+        secondary_present_window_ptr->ReleaseSwapchain();
+    }
+}
+
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
     if (!Settings::values.present_to_window) {
