@@ -1332,6 +1332,12 @@ void RasterizerCache<T>::ClearAll(bool flush) {
     if (flush) {
         FlushRegion(0x0, 0xFFFFFFFF);
     }
+    // Each surface goes to the garbage collector; dropping the page table alone kept them all.
+    for (auto& [page, surfaces] : page_table) {
+        while (!surfaces.empty()) {
+            UnregisterSurface(surfaces.back());
+        }
+    }
     // Unmark all of the marked pages
     for (auto& pair : RangeFromInterval(cached_pages, flush_interval)) {
         const auto interval = pair.first & flush_interval;
