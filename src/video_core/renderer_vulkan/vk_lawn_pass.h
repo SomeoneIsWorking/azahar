@@ -5,6 +5,7 @@
 #pragma once
 
 #include <memory>
+#include <string_view>
 #include <vector>
 #include "video_core/lawn.h"
 #include "video_core/renderer_vulkan/vk_common.h"
@@ -53,6 +54,8 @@ private:
     void Upload();
     void Release();
     void Pick(const VideoCore::LawnView& view);
+    // One [perf] line of a count per lawn draw, at the pass's end.
+    static void Report(std::string_view what, std::vector<u32>& counts);
 
     const Instance& instance;
     Scheduler& scheduler;
@@ -62,6 +65,8 @@ private:
     vk::Buffer buffer{};
     VmaAllocation allocation{};
     std::vector<Run> runs;
+    std::vector<u32> blades_drawn;
+    std::vector<u32> draws_made;
 };
 
 } // namespace Vulkan
