@@ -6,6 +6,7 @@
 
 #include "common/hash.h"
 #include "common/thread_worker.h"
+#include "video_core/lawn.h"
 #include "video_core/pica/regs_pipeline.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
@@ -51,6 +52,10 @@ class RenderManager;
 constexpr u32 MAX_SHADER_STAGES = 3;
 constexpr u32 MAX_VERTEX_ATTRIBUTES = 16;
 constexpr u32 MAX_VERTEX_BINDINGS = 13;
+// A lawn draw's tufts (VideoCore::LawnInstance): one binding past the game's, two vec4 inputs
+// past the PICA's 16 registers.
+constexpr u32 LAWN_BINDING = MAX_VERTEX_BINDINGS;
+constexpr u32 LAWN_LOCATION = 16;
 
 /**
  * The pipeline state is tightly packed with bitfields to reduce
@@ -189,6 +194,8 @@ static_assert(std::is_trivial_v<VertexAttribute>);
 struct VertexLayout {
     u8 binding_count;
     u8 attribute_count;
+    // A lawn draw's position input register plus one, 0 for a draw of one instance.
+    u8 lawn;
     std::array<VertexBinding, MAX_VERTEX_BINDINGS> bindings;
     std::array<VertexAttribute, MAX_VERTEX_ATTRIBUTES> attributes;
 
@@ -203,7 +210,7 @@ struct VertexLayout {
 
                                    // fields
                                    FIELD_HASH(binding_count), FIELD_HASH(attribute_count),
-                                   FIELD_HASH(bindings), FIELD_HASH(attributes),
+                                   FIELD_HASH(lawn), FIELD_HASH(bindings), FIELD_HASH(attributes),
 
                                    // nested layout
                                    VertexBinding::StructHash(), VertexAttribute::StructHash());

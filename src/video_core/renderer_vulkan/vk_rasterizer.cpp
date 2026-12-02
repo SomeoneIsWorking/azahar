@@ -67,6 +67,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       pipeline_cache{instance, scheduler, renderpass_cache, update_queue},
       runtime{instance, scheduler, renderpass_cache, update_queue, image_count},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
+      lawn_pass{instance, scheduler},
       stream_buffer{instance, scheduler, BUFFER_USAGE, STREAM_BUFFER_SIZE},
       uniform_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformBuffer,
                      UNIFORM_BUFFER_SIZE},
@@ -251,6 +252,7 @@ void RasterizerVulkan::SetupVertexArray() {
     VertexLayout& layout = pipeline_info.state.vertex_layout;
     layout.binding_count = 0;
     layout.attribute_count = 16;
+    layout.lawn = 0;
     enable_attributes.fill(false);
 
     u32 buffer_offset = 0;
@@ -289,6 +291,10 @@ void RasterizerVulkan::SetupVertexArray() {
             attribute.size.Assign(size);
 
             enable_attributes[input_reg] = true;
+            // The lawn's marker loads its position first from the array the lawn names.
+            if (comp == 0 && lawn_pass.Claims(base_address + loader.data_offset)) {
+                layout.lawn = static_cast<u8>(input_reg + 1);
+            }
             offset += vertex_attributes.GetStride(attribute_index);
         }
 
@@ -451,6 +457,14 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
         return true;
     }
     SetupVertexArray();
+    if (pipeline_info.state.vertex_layout.lawn != 0) {
+        if (is_indexed) {
+            lawn_pass.Prepare(vs_data);
+            vs_data_dirty = true;
+        } else {
+            pipeline_info.state.vertex_layout.lawn = 0;
+        }
+    }
 
     if (!SetupVertexShader()) {
         return false;
@@ -480,17 +494,24 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .is_indexed = is_indexed,
     };
 
-    scheduler.Record([this, params](vk::CommandBuffer cmdbuf) {
+    const bool lawn = pipeline_info.state.vertex_layout.lawn != 0;
+    scheduler.Record([this, params, lawn](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
         cmdbuf.bindVertexBuffers(0, params.binding_count, vertex_buffers.data(), offsets.data());
+        if (lawn) {
+            return;
+        }
         if (params.is_indexed) {
             cmdbuf.drawIndexed(params.vertex_count, 1, 0, params.vertex_offset, 0);
         } else {
             cmdbuf.draw(params.vertex_count, 1, 0, 0);
         }
     });
+    if (lawn) {
+        lawn_pass.Record(params.vertex_count, params.vertex_offset);
+    }
 
     return true;
 }
@@ -1054,6 +1075,10 @@ void RasterizerVulkan::UploadUniforms(bool accelerate_draw) {
     }
 
     uniform_buffer.Commit(used_bytes);
+}
+
+void RasterizerVulkan::SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) {
+    lawn_pass.Set(std::move(lawn));
 }
 
 void RasterizerVulkan::SwitchDiskResources(u64 title_id) {

@@ -1,0 +1,67 @@
+// Copyright Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv2 or any later version
+// Refer to the license.txt file included.
+
+#pragma once
+
+#include <memory>
+#include <vector>
+#include "video_core/lawn.h"
+#include "video_core/renderer_vulkan/vk_common.h"
+
+VK_DEFINE_HANDLE(VmaAllocation)
+
+namespace Pica::Shader::Generator {
+struct VSUniformData;
+}
+
+namespace Vulkan {
+
+class Instance;
+class Scheduler;
+
+// A scene's lawn (video_core/lawn.h): the marker's draw drawn once a tuft near the camera, fewer
+// of its blades the farther the tuft's cell.
+class LawnPass {
+public:
+    explicit LawnPass(const Instance& instance, Scheduler& scheduler);
+    ~LawnPass();
+    LawnPass(const LawnPass&) = delete;
+    LawnPass& operator=(const LawnPass&) = delete;
+
+    void Set(std::shared_ptr<const VideoCore::LawnScene> scene);
+
+    // Whether a draw with this position array is the lawn's marker.
+    [[nodiscard]] bool Claims(PAddr position_array) const;
+
+    // Reads the draw's view into the uniforms, uploads the tufts when the scene is new, and
+    // picks the cells to draw. Called at the marker's draw before its uniforms upload.
+    void Prepare(Pica::Shader::Generator::VSUniformData& vs_data);
+
+    // Records the marker's draw of `index_count` indices once a picked tuft; its vertex and
+    // index buffers are bound.
+    void Record(u32 index_count, s32 vertex_offset);
+
+    // A run of tufts and the share of the marker's blades they draw.
+    struct Run {
+        u32 first;
+        u32 count;
+        u32 detail;
+    };
+
+private:
+    void Upload();
+    void Release();
+    void Pick(const VideoCore::LawnView& view);
+
+    const Instance& instance;
+    Scheduler& scheduler;
+    const bool supported;
+    std::shared_ptr<const VideoCore::LawnScene> scene;
+    bool uploaded = false;
+    vk::Buffer buffer{};
+    VmaAllocation allocation{};
+    std::vector<Run> runs;
+};
+
+} // namespace Vulkan

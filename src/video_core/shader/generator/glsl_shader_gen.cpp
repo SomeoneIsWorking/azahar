@@ -35,6 +35,8 @@ layout (binding = 1, std140) uniform vs_data {
     bool enable_clip1;
     bool flip_viewport;
     vec4 clip_coef;
+    vec4 lawn_clock;
+    vec4 lawn_trail[16];
 };
 
 const vec2 EPSILON_Z = vec2(0.000001f, -1.00001f);
@@ -152,6 +154,46 @@ std::string_view MakeLoadPrefix(AttribLoadFlags flag) {
     return "";
 }
 
+// A lawn draw's tuft (VideoCore::LawnInstance) and the blade vertex placed in it, in world units:
+// turned and set on the tuft's root, swaying, and bent away from the trail's points.
+constexpr std::string_view LawnPrologue = R"(
+layout(location = 16) in vec4 lawn_place;
+layout(location = 17) in vec4 lawn_tint;
+
+const float LAWN_SWAY = 0.08;
+const float LAWN_REACH = 24.0;
+const float LAWN_DEPTH = 40.0;
+
+vec3 LawnPlace(vec3 blade) {
+    float c = cos(lawn_place.w);
+    float s = sin(lawn_place.w);
+    vec3 at = vec3(c * blade.x + s * blade.z, blade.y, c * blade.z - s * blade.x);
+    vec3 world = lawn_place.xyz + at;
+    float rise = max(at.y, 0.0);
+    float t = lawn_clock.x;
+    float gust = sin(t * 0.06 + dot(world.xz, vec2(0.011, 0.007)) + lawn_tint.w) +
+                 0.5 * sin(t * 0.11 + dot(world.xz, vec2(-0.009, 0.015)) + 2.0 * lawn_tint.w);
+    world.xz += vec2(0.8, 0.6) * (LAWN_SWAY * rise * (gust + 0.8));
+    vec2 away = vec2(0.0);
+    float press = 0.0;
+    for (int i = 0; i < 16; i++) {
+        vec4 foot = lawn_trail[i];
+        vec2 from = world.xz - foot.xz;
+        float near = foot.w * clamp(1.0 - length(from) / LAWN_REACH, 0.0, 1.0) *
+                     step(abs(lawn_place.y - foot.y), LAWN_DEPTH);
+        away += normalize(from + vec2(0.001, 0.0)) * near;
+        press += near;
+    }
+    press = min(press, 1.0);
+    float lean = length(away);
+    if (lean > 0.0) {
+        world.xz += away / lean * (rise * 0.85 * press);
+    }
+    world.y -= rise * 0.7 * press;
+    return world;
+}
+)";
+
 std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& config,
                                  const ExtraVSConfig& extra) {
     const bool separable_shader = extra.separable_shader;
@@ -198,6 +240,12 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
         }
     }
     out += '\n';
+
+    // A lawn draw is the marker's one tuft drawn once a tuft of the scene (video_core/lawn.h).
+    const u32 lawn_position = config.state.lawn;
+    if (lawn_position != 0) {
+        out += LawnPrologue;
+    }
 
     if (extra.use_geometry_shader) {
         // output attributes declaration
@@ -288,10 +336,28 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
             }
         }
     }
+    if (lawn_position != 0 && used_regs[lawn_position - 1]) {
+        out += fmt::format("vs_in_reg{0}.xyz = LawnPlace(vs_in_reg{0}.xyz);\n", lawn_position - 1);
+    }
     for (u32 i = 0; i < config.state.num_outputs; ++i) {
         out += fmt::format("    vs_out_attr{} = vec4(0.0, 0.0, 0.0, 1.0);\n", i);
     }
-    out += "\n    exec_shader();\n    EmitVtx();\n}\n\n";
+    out += "\n    exec_shader();\n";
+    if (lawn_position != 0) {
+        // The tuft's colour multiplies the colour the game's shader made.
+        const auto maps = config.state.gs_state.GetSemanticMaps();
+        const auto tint = [&](VSOutputAttributes::Semantic slot, char channel) {
+            const auto& map = maps[static_cast<u32>(slot)];
+            if (map.attribute_index < config.state.gs_state.gs_output_attributes_count) {
+                out += fmt::format("    vs_out_attr{}.{} *= lawn_tint.{};\n", map.attribute_index,
+                                   "xyzw"[map.component_index], channel);
+            }
+        };
+        tint(VSOutputAttributes::COLOR_R, 'r');
+        tint(VSOutputAttributes::COLOR_G, 'g');
+        tint(VSOutputAttributes::COLOR_B, 'b');
+    }
+    out += "    EmitVtx();\n}\n\n";
 
     out += program_source;
 
