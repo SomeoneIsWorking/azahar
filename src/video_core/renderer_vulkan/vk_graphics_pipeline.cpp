@@ -110,20 +110,31 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     MICROPROFILE_SCOPE(Vulkan_Pipeline);
 
     const u32 stride_alignment = instance.GetMinVertexStrideAlignment();
-    std::array<vk::VertexInputBindingDescription, MAX_VERTEX_BINDINGS> bindings;
-    for (u32 i = 0; i < info.state.vertex_layout.binding_count; i++) {
-        const auto& binding = info.state.vertex_layout.bindings[i];
+    const auto& layout = info.state.vertex_layout;
+    const bool lawn = layout.lawn != 0;
+    std::array<vk::VertexInputBindingDescription, MAX_VERTEX_BINDINGS + 1> bindings;
+    for (u32 i = 0; i < layout.binding_count; i++) {
+        const auto& binding = layout.bindings[i];
+        // Every instance of a lawn draw reads the fixed attributes the first one does.
+        const bool still = lawn && binding.fixed.Value();
         bindings[i] = vk::VertexInputBindingDescription{
             .binding = binding.binding,
-            .stride = Common::AlignUp(binding.byte_count.Value(), stride_alignment),
+            .stride = still ? 0u : Common::AlignUp(binding.byte_count.Value(), stride_alignment),
             .inputRate = binding.fixed.Value() ? vk::VertexInputRate::eInstance
                                                : vk::VertexInputRate::eVertex,
         };
     }
+    if (lawn) {
+        bindings[layout.binding_count] = vk::VertexInputBindingDescription{
+            .binding = LAWN_BINDING,
+            .stride = sizeof(VideoCore::LawnInstance),
+            .inputRate = vk::VertexInputRate::eInstance,
+        };
+    }
 
-    std::array<vk::VertexInputAttributeDescription, MAX_VERTEX_ATTRIBUTES> attributes;
-    for (u32 i = 0; i < info.state.vertex_layout.attribute_count; i++) {
-        const auto& attr = info.state.vertex_layout.attributes[i];
+    std::array<vk::VertexInputAttributeDescription, MAX_VERTEX_ATTRIBUTES + 2> attributes;
+    for (u32 i = 0; i < layout.attribute_count; i++) {
+        const auto& attr = layout.attributes[i];
         const FormatTraits& traits = instance.GetTraits(attr.type, attr.size);
         attributes[i] = vk::VertexInputAttributeDescription{
             .location = attr.location,
@@ -140,10 +151,22 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
         }
     }
 
+    u32 attribute_count = layout.attribute_count;
+    if (lawn) {
+        for (u32 i = 0; i < 2; i++) {
+            attributes[attribute_count++] = vk::VertexInputAttributeDescription{
+                .location = LAWN_LOCATION + i,
+                .binding = LAWN_BINDING,
+                .format = vk::Format::eR32G32B32A32Sfloat,
+                .offset = i * 4 * static_cast<u32>(sizeof(float)),
+            };
+        }
+    }
+
     const vk::PipelineVertexInputStateCreateInfo vertex_input_info = {
-        .vertexBindingDescriptionCount = info.state.vertex_layout.binding_count,
+        .vertexBindingDescriptionCount = layout.binding_count + (lawn ? 1u : 0u),
         .pVertexBindingDescriptions = bindings.data(),
-        .vertexAttributeDescriptionCount = info.state.vertex_layout.attribute_count,
+        .vertexAttributeDescriptionCount = attribute_count,
         .pVertexAttributeDescriptions = attributes.data(),
     };
 

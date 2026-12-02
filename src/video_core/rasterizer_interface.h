@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include "common/common_types.h"
 
@@ -20,6 +21,8 @@ struct MemoryFillConfig;
 } // namespace Pica
 
 namespace VideoCore {
+
+struct LawnScene;
 
 /// The cache's tracked state for a leak check, one line per surface, dirty interval, cached page
 /// run and texture cube, keyed by what the line describes
@@ -103,6 +106,9 @@ public:
         [[maybe_unused]] const DiskResourceLoadCallback& callback) {}
 
     virtual void SwitchDiskResources([[maybe_unused]] u64 title_id) {}
+
+    /// The lawn drawn at its marker's draw from now on; none draws no lawn
+    virtual void SetLawn([[maybe_unused]] std::shared_ptr<const LawnScene> lawn) {}
 
     static void SetSwitchDiskResourcesCallback(const DiskResourceLoadCallback& callback) {
         switch_disk_resources_callback = callback;

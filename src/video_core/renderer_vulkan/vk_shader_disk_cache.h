@@ -148,7 +148,7 @@ private:
 
         StaticPipelineInfo pl_info;
     };
-    static_assert(sizeof(PLConfigEntry) == 152);
+    static_assert(sizeof(PLConfigEntry) == 160);
 
     class CacheFile;
     class CacheEntry {
@@ -156,7 +156,7 @@ private:
         static constexpr u32 MAX_ENTRY_SIZE = 4 * 1024 * 1024;
 
         struct CacheEntryFooter {
-            static constexpr u8 ENTRY_VERSION = 0x24;
+            static constexpr u8 ENTRY_VERSION = 0x25;
             union {
                 u32 first_word{};
 

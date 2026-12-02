@@ -236,6 +236,14 @@ public:
         return properties.limits.nonCoherentAtomSize;
     }
 
+    /// Returns the vertex input locations and bindings a pipeline may use
+    u32 MaxVertexInputAttributes() const {
+        return properties.limits.maxVertexInputAttributes;
+    }
+    u32 MaxVertexInputBindings() const {
+        return properties.limits.maxVertexInputBindings;
+    }
+
     /// Returns the maximum supported elements in a texel buffer
     u64 MaxTexelBufferElements() const {
         return properties.limits.maxTexelBufferElements;
