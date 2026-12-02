@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <string_view>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -27,6 +28,11 @@ constexpr std::array<u32, 3> LAWN_THINNING = {1, 2, 4};
 // Cells more than this far off the camera's heading, in its cosine, are behind the view.
 constexpr float LAWN_SIDE = 0.4f;
 
+// The marker's first indices a run draws: whole blades, at least one.
+u32 BladeIndices(u32 index_count, u32 detail) {
+    return std::max(3u, index_count / detail / 3 * 3);
+}
+
 } // namespace
 
 LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_)
@@ -41,6 +47,24 @@ LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_)
 
 LawnPass::~LawnPass() {
     Release();
+    Report("blades", blades_drawn);
+    Report("draws", draws_made);
+}
+
+void LawnPass::Report(std::string_view what, std::vector<u32>& counts) {
+    if (counts.empty()) {
+        return;
+    }
+    u64 total = 0;
+    for (const u32 count : counts) {
+        total += count;
+    }
+    std::sort(counts.begin(), counts.end());
+    const auto at = [&](std::size_t percent) {
+        return counts[(counts.size() - 1) * percent / 100];
+    };
+    LOG_INFO(Render_Vulkan, "[perf] lawn {}: p50 {} p99 {} max {} {}/lawn draw, total {} {}", what,
+             at(50), at(99), counts.back(), what, total, what);
 }
 
 void LawnPass::Set(std::shared_ptr<const VideoCore::LawnScene> scene_) {
@@ -157,12 +181,18 @@ void LawnPass::Record(u32 index_count, s32 vertex_offset) {
     if (runs.empty()) {
         return;
     }
+    u32 blades = 0;
+    for (const Run& run : runs) {
+        blades += run.count * (BladeIndices(index_count, run.detail) / 3);
+    }
+    blades_drawn.push_back(blades);
+    draws_made.push_back(static_cast<u32>(runs.size()));
     scheduler.Record(
         [buffer = buffer, runs = runs, index_count, vertex_offset](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindVertexBuffers(LAWN_BINDING, buffer, vk::DeviceSize{0});
             for (const Run& run : runs) {
-                const u32 count = std::max(3u, index_count / run.detail / 3 * 3);
-                cmdbuf.drawIndexed(count, run.count, 0, vertex_offset, run.first);
+                cmdbuf.drawIndexed(BladeIndices(index_count, run.detail), run.count, 0,
+                                   vertex_offset, run.first);
             }
         });
 }
