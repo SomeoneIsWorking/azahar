@@ -161,8 +161,11 @@ layout(location = 16) in vec4 lawn_place;
 layout(location = 17) in vec4 lawn_tint;
 
 const float LAWN_SWAY = 0.08;
-const float LAWN_REACH = 24.0;
-const float LAWN_DEPTH = 40.0;
+// A foot bends blades within this many units, partway over and down at its centre.
+const float LAWN_REACH = 9.0;
+const float LAWN_DEPTH = 20.0;
+const float LAWN_LEAN = 0.5;
+const float LAWN_DROP = 0.3;
 
 vec3 LawnPlace(vec3 blade) {
     float c = cos(lawn_place.w);
@@ -179,17 +182,16 @@ vec3 LawnPlace(vec3 blade) {
     for (int i = 0; i < 16; i++) {
         vec4 foot = lawn_trail[i];
         vec2 from = world.xz - foot.xz;
-        float near = foot.w * clamp(1.0 - length(from) / LAWN_REACH, 0.0, 1.0) *
+        float near = foot.w * (1.0 - smoothstep(0.0, LAWN_REACH, length(from))) *
                      step(abs(lawn_place.y - foot.y), LAWN_DEPTH);
         away += normalize(from + vec2(0.001, 0.0)) * near;
-        press += near;
+        press = max(press, near);
     }
-    press = min(press, 1.0);
     float lean = length(away);
     if (lean > 0.0) {
-        world.xz += away / lean * (rise * 0.85 * press);
+        world.xz += away / lean * (rise * LAWN_LEAN * press);
     }
-    world.y -= rise * 0.7 * press;
+    world.y -= rise * LAWN_DROP * press;
     return world;
 }
 )";
