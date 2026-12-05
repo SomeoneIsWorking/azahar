@@ -161,11 +161,14 @@ layout(location = 16) in vec4 lawn_place;
 layout(location = 17) in vec4 lawn_tint;
 
 const float LAWN_SWAY = 0.08;
-// A foot bends blades within this many units, partway over and down at its centre.
-const float LAWN_REACH = 9.0;
+// A foot bends blades under its sole fully and its push fades out to LAWN_REACH units, a
+// child's footprint: only a foot within LAWN_DEPTH of the tuft's root, up or down, bends it.
+// A blade under the sole leans LAWN_LEAN of its height away from the foot and sinks LAWN_DROP.
+const float LAWN_SOLE = 4.0;
+const float LAWN_REACH = 11.0;
 const float LAWN_DEPTH = 20.0;
-const float LAWN_LEAN = 0.5;
-const float LAWN_DROP = 0.3;
+const float LAWN_LEAN = 1.0;
+const float LAWN_DROP = 0.5;
 
 vec3 LawnPlace(vec3 blade) {
     float c = cos(lawn_place.w);
@@ -182,7 +185,7 @@ vec3 LawnPlace(vec3 blade) {
     for (int i = 0; i < 16; i++) {
         vec4 foot = lawn_trail[i];
         vec2 from = world.xz - foot.xz;
-        float near = foot.w * (1.0 - smoothstep(0.0, LAWN_REACH, length(from))) *
+        float near = foot.w * (1.0 - smoothstep(LAWN_SOLE, LAWN_REACH, length(from))) *
                      step(abs(lawn_place.y - foot.y), LAWN_DEPTH);
         away += normalize(from + vec2(0.001, 0.0)) * near;
         press = max(press, near);
