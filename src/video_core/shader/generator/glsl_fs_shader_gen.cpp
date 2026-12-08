@@ -167,6 +167,10 @@ vec4 secondary_fragment_color = vec4(0.0);
     // Append the alpha test condition
     WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
 
+    if (user.vine) {
+        WriteVine();
+    }
+
     // Emulate the fog
     switch (config.texture.fog_mode) {
     case TexturingRegs::FogMode::Fog:
@@ -194,6 +198,47 @@ vec4 secondary_fragment_color = vec4(0.0);
 
     out += '}';
     return out;
+}
+
+void FragmentModule::WriteVine() {
+    // A vine draw (video_core/vines.h, VinePrologue): normquat is the card's way out and 1 on the
+    // shadow, view and texcoord1, texcoord2.x the texture's columns and rows in the world. The
+    // normal map holds the inflated vines' normal across the texture's columns and rows and out of
+    // the card (rgb) and how open the vines are to the sky there (a): 1 on top, less in the creases.
+    out += R"(
+{
+    vec3 card = normalize(normquat.xyz);
+    vec3 up = vec3(0.0, 1.0, 0.0) - card * card.y;
+    up = length(up) > 0.001 ? normalize(up) : vec3(0.0, 0.0, 1.0);
+    // The key light comes from above, a little to one side and off the wall.
+    vec3 light = normalize(card * 0.7 + up * 0.6 + cross(up, card) * 0.4);
+    if (normquat.w > 0.5) {
+        // The shadow on the wall behind the card: the vines' darkened colour at a scatter of
+        // texels (no blending in this pipeline), as grain rather than an ordered pattern.
+        vec2 grain = floor(gl_FragCoord.xy);
+        if (fract(sin(dot(grain, vec2(12.9898, 78.233))) * 43758.5453) > 0.4) {
+            discard;
+        }
+        combiner_output.rgb *= 0.15;
+    } else {
+        vec4 map = textureLod(tex_normal, texcoord0, 0.0);
+        vec3 bent = map.xyz * 2.0 - 1.0;
+        if (map.z < 0.02) {
+            bent = vec3(0.0, 0.0, 1.0);
+            map.a = 1.0;
+        }
+        vec3 rows = vec3(texcoord1, texcoord2.x);
+        vec3 normal = normalize(bent.x * normalize(view) + bent.y * rows + bent.z * card);
+        // Lit against the flat card, so where the vines face out they keep the painting's own
+        // light; turned to the key light brighter, away from it darker, deep in creases darker.
+        float turn = dot(normal, light) - dot(card, light);
+        float shade = clamp(1.0 + 0.85 * turn, 0.35, 1.45) * mix(0.55, 1.0, map.a);
+        vec3 halfway = normalize(light + card);
+        float glint = pow(max(dot(normal, halfway), 0.0), 24.0) * 0.05 * map.a;
+        combiner_output.rgb = clamp(combiner_output.rgb * shade + vec3(glint), 0.0, 1.0);
+    }
+}
+)";
 }
 
 void FragmentModule::WriteDepth() {
@@ -1320,7 +1365,7 @@ void FragmentModule::DefineBindingsVK() {
     if (config.framebuffer.shadow_rendering) {
         out += "layout(set = 2, binding = 0, r32ui) uniform uimage2D shadow_buffer;\n\n";
     }
-    if (user.use_custom_normal) {
+    if (user.use_custom_normal || user.vine) {
         out += "layout(set = 2, binding = 1) uniform sampler2D tex_normal;\n";
     }
 }

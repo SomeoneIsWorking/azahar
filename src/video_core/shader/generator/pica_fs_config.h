@@ -378,6 +378,9 @@ static_assert(std::has_unique_object_representations_v<ProcTexConfig>);
 union UserConfig {
     u32 raw{};
     BitField<0, 1, u32> use_custom_normal;
+    // A vine draw (video_core/vines.h): the card's colour shaded from its texture's normal map,
+    // or its shadow.
+    BitField<1, 1, u32> vine;
 
     // Whether a FSConfig + UserConfig combination can be
     // cached to disk. Right now, this is true if the
