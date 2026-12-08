@@ -21,10 +21,10 @@ class Instance;
 class Scheduler;
 
 // A scene's lawn (video_core/lawn.h): the marker's draw drawn once a tuft near the camera, fewer
-// of its blades the farther the tuft's cell.
+// of its blades the farther the tuft's cell. Or a scene's ivy, the same way, its marker whole.
 class LawnPass {
 public:
-    explicit LawnPass(const Instance& instance, Scheduler& scheduler);
+    explicit LawnPass(const Instance& instance, Scheduler& scheduler, VideoCore::LawnKind kind);
     ~LawnPass();
     LawnPass(const LawnPass&) = delete;
     LawnPass& operator=(const LawnPass&) = delete;
@@ -33,6 +33,10 @@ public:
 
     // Whether a draw with this position array is the lawn's marker.
     [[nodiscard]] bool Claims(PAddr position_array) const;
+
+    [[nodiscard]] VideoCore::LawnKind Kind() const {
+        return kind;
+    }
 
     // Reads the draw's view into the uniforms, uploads the tufts when the scene is new, and
     // picks the cells to draw. Called at the marker's draw before its uniforms upload.
@@ -52,10 +56,14 @@ public:
 private:
     void Pick(const VideoCore::LawnView& view);
     // One [perf] line of a count per lawn draw, at the pass's end.
-    static void Report(std::string_view what, std::vector<u32>& counts);
+    void Report(std::string_view what, std::vector<u32>& counts) const;
+    [[nodiscard]] std::string_view Name() const;
+    // The scene's instances of this pass's kind.
+    [[nodiscard]] std::size_t Count() const;
 
     const Instance& instance;
     Scheduler& scheduler;
+    const VideoCore::LawnKind kind;
     const bool supported;
     std::shared_ptr<const VideoCore::LawnScene> scene;
     bool uploaded = false;

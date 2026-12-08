@@ -67,7 +67,8 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       pipeline_cache{instance, scheduler, renderpass_cache, update_queue},
       runtime{instance, scheduler, renderpass_cache, update_queue, image_count},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
-      lawn_pass{instance, scheduler}, vine_pass{instance, scheduler},
+      lawn_pass{instance, scheduler, VideoCore::LawnKind::Grass},
+      ivy_pass{instance, scheduler, VideoCore::LawnKind::Ivy}, vine_pass{instance, scheduler},
       stream_buffer{instance, scheduler, BUFFER_USAGE, STREAM_BUFFER_SIZE},
       uniform_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformBuffer,
                      UNIFORM_BUFFER_SIZE},
@@ -293,9 +294,13 @@ void RasterizerVulkan::SetupVertexArray() {
             attribute.size.Assign(size);
 
             enable_attributes[input_reg] = true;
-            // The lawn's marker loads its position first from the array the lawn names.
-            if (comp == 0 && lawn_pass.Claims(base_address + loader.data_offset)) {
-                layout.lawn = static_cast<u8>(input_reg + 1);
+            // A lawn's or ivy's marker loads its position first from the array it names.
+            if (comp == 0) {
+                for (LawnPass* pass : {&lawn_pass, &ivy_pass}) {
+                    if (pass->Claims(base_address + loader.data_offset)) {
+                        layout.lawn = VideoCore::LawnMark(input_reg, pass->Kind());
+                    }
+                }
             }
             // The vines' marker likewise, and its normals from the array the vines name.
             if (comp == 0 && vine_pass.Claims(base_address + loader.data_offset)) {
@@ -469,7 +474,7 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
     SetupVertexArray();
     if (pipeline_info.state.vertex_layout.lawn != 0) {
         if (is_indexed) {
-            lawn_pass.Prepare(vs_data);
+            MarkerPass(pipeline_info.state.vertex_layout.lawn).Prepare(vs_data);
             vs_data_dirty = true;
         } else {
             pipeline_info.state.vertex_layout.lawn = 0;
@@ -516,7 +521,8 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         .is_indexed = is_indexed,
     };
 
-    const bool lawn = pipeline_info.state.vertex_layout.lawn != 0;
+    const u8 lawn_mark = pipeline_info.state.vertex_layout.lawn;
+    const bool lawn = lawn_mark != 0;
     const bool vine = pipeline_info.state.vertex_layout.vine != 0;
     scheduler.Record([this, params, instanced = lawn || vine](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
@@ -533,7 +539,7 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
         }
     });
     if (lawn) {
-        lawn_pass.Record(params.vertex_count, params.vertex_offset);
+        MarkerPass(lawn_mark).Record(params.vertex_count, params.vertex_offset);
     }
     if (vine) {
         vine_pass.Record(params.vertex_count, params.vertex_offset);
@@ -1168,6 +1174,14 @@ void RasterizerVulkan::SetVinePlayer(const VideoCore::VinePlayer& player) {
 
 void RasterizerVulkan::SetVines(std::shared_ptr<const VideoCore::VineScene> vines) {
     vine_pass.Set(std::move(vines));
+}
+
+void RasterizerVulkan::SetIvy(std::shared_ptr<const VideoCore::LawnScene> ivy) {
+    ivy_pass.Set(std::move(ivy));
+}
+
+LawnPass& RasterizerVulkan::MarkerPass(u8 mark) {
+    return VideoCore::LawnKindOf(mark) == VideoCore::LawnKind::Ivy ? ivy_pass : lawn_pass;
 }
 
 void RasterizerVulkan::SwitchDiskResources(u64 title_id) {
