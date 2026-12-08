@@ -18,6 +18,7 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
     rasterizer_accelerated.cpp
     rasterizer_accelerated.h
     lawn.h
+    vines.h
     rasterizer_interface.h
     renderer_base.cpp
     renderer_base.h
@@ -173,8 +174,12 @@ if (ENABLE_VULKAN)
         renderer_vulkan/vk_master_semaphore.h
         renderer_vulkan/vk_memory_util.cpp
         renderer_vulkan/vk_memory_util.h
+        renderer_vulkan/vk_instance_buffer.cpp
+        renderer_vulkan/vk_instance_buffer.h
         renderer_vulkan/vk_lawn_pass.cpp
         renderer_vulkan/vk_lawn_pass.h
+        renderer_vulkan/vk_vine_pass.cpp
+        renderer_vulkan/vk_vine_pass.h
         renderer_vulkan/vk_rasterizer.cpp
         renderer_vulkan/vk_rasterizer.h
         renderer_vulkan/vk_rasterizer_cache.cpp

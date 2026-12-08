@@ -85,6 +85,8 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVer
 
     // Transfer vertex attributes to the VS config
     config.state.lawn = layout.lawn;
+    config.state.vine = layout.vine;
+    config.state.vine_normal = layout.vine_normal;
     config.state.used_input_vertex_attributes = layout.attribute_count;
     for (u32 i = 0; i < layout.attribute_count; i++) {
         auto& dst = config.state.input_vertex_attributes[i];

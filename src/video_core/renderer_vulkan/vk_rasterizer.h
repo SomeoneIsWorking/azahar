@@ -7,6 +7,7 @@
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_vulkan/vk_descriptor_update_queue.h"
 #include "video_core/renderer_vulkan/vk_lawn_pass.h"
+#include "video_core/renderer_vulkan/vk_vine_pass.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
 #include "video_core/renderer_vulkan/vk_stream_buffer.h"
@@ -74,6 +75,7 @@ public:
     /// Switches the disk resources to the specified title
     void SwitchDiskResources(u64 title_id) override;
     void SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) override;
+    void SetVines(std::shared_ptr<const VideoCore::VineScene> vines) override;
 
 private:
     /// Syncs pipeline state from PICA registers
@@ -133,6 +135,7 @@ private:
     TextureRuntime runtime;
     RasterizerCache res_cache;
     LawnPass lawn_pass;
+    VinePass vine_pass;
     struct InBetween {
         std::optional<Surface> image;
         PAddr shown_at = 0;

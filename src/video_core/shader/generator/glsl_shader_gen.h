@@ -41,6 +41,10 @@ namespace Pica::Shader::Generator::GLSL {
  */
 std::string GenerateTrivialVertexShader(bool use_clip_planes, bool separable_shader);
 
+/// The fragment shader of a vine draw (video_core/vines.h): round bark lit from its own key light,
+/// and the shadow it lays on its wall, in place of the game's combiner.
+std::string GenerateVineFragmentShader();
+
 /**
  * Generates the GLSL vertex shader program source code for the given VS program
  * @returns String of the shader source code; empty on failure

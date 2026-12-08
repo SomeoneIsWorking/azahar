@@ -93,7 +93,9 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
           DescriptorHeap{instance, scheduler.GetMasterSemaphore(), UTILITY_BINDINGS, 32}},
       trivial_vertex_shader{
           instance, vk::ShaderStageFlagBits::eVertex,
-          GLSL::GenerateTrivialVertexShader(instance.IsShaderClipDistanceSupported(), true)} {
+          GLSL::GenerateTrivialVertexShader(instance.IsShaderClipDistanceSupported(), true)},
+      vine_fragment_shader{instance, vk::ShaderStageFlagBits::eFragment,
+                           GLSL::GenerateVineFragmentShader()} {
     scheduler.RegisterOnDispatch([this] { update_queue.Flush(); });
     profile = Pica::Shader::Profile{
         .enable_accurate_mul = false,
@@ -562,6 +564,13 @@ bool PipelineCache::UseFixedGeometryShader(const Pica::RegsInternal& regs) {
     }
 
     return false;
+}
+
+void PipelineCache::UseVineFragmentShader() {
+    // A hash no generated shader's config makes, so a vine pipeline is its own.
+    constexpr u64 VINE_FRAGMENT_SHADER = 0x56494E454241524BULL;
+    current_shaders[ProgramType::FS] = &vine_fragment_shader;
+    shader_hashes[ProgramType::FS] = VINE_FRAGMENT_SHADER;
 }
 
 void PipelineCache::UseTrivialGeometryShader() {

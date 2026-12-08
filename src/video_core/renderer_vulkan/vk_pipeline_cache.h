@@ -88,6 +88,9 @@ public:
     /// Binds a fragment shader generated from PICA state
     void UseFragmentShader(const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user);
 
+    /// Draws with the vines' own fragment shader (a vine draw, video_core/vines.h).
+    void UseVineFragmentShader();
+
     /// Gets the current program ID
     u64 GetProgramID() const {
         return current_program_id;
@@ -159,6 +162,7 @@ private:
     std::array<Shader*, MAX_SHADER_STAGES> current_shaders;
 
     Shader trivial_vertex_shader;
+    Shader vine_fragment_shader;
 
     u64 current_program_id{0};
     std::vector<std::shared_ptr<ShaderDiskCache>> disk_caches;
