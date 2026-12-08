@@ -56,8 +56,9 @@ public:
     /// Returns the material assigned to the provided data hash, the selected variant's first
     Material* GetMaterial(u64 data_hash);
 
-    /// Selects the variant whose textures stand in for the pack's (variants/<name>/ in the
-    /// pack; empty for none). Returns whether any texture changed.
+    /// Selects the variants whose textures stand in for the pack's (variants/<name>/ in the
+    /// pack), their names joined by '+', the first named first; empty for none. Returns whether
+    /// any texture changed.
     bool SelectVariant(const std::string& name);
 
     /// True when some variant replaces the texture with this hash
@@ -94,6 +95,7 @@ private:
     std::unordered_map<std::string, std::unordered_map<u64, std::unique_ptr<Material>>>
         variant_maps;
     std::string variant;
+    std::vector<std::string> selected;
     std::unordered_map<std::string, std::vector<u64>> path_to_hash_map;
     std::vector<std::unique_ptr<CustomTexture>> custom_textures;
     std::list<AsyncUpload> async_uploads;

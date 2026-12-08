@@ -10,52 +10,46 @@
 
 namespace VideoCore {
 
-// A cell of a climbing vine card's relief: a square of the card's texture, `size` texels a side,
-// stood out of the card by the height its painted vines are inflated to (tools/z3dmods/vine_walls.py).
-// Its corners are the card's point at the square's corner (`x`, `y`, `z`) and that point moved
-// across the square along the texture's columns (`across`) and rows (`down`), each raised `heights`
-// off the card (the corners in that order, then the far one), and its texture coordinates likewise.
-// It also casts its shadow onto the wall `wall` behind the card.
+// How a scene's vines are drawn: each style has its own marker model, its own instance layout and
+// its own vertex prologue (shader/generator/glsl_shader_gen.cpp), and the install writes each
+// style's files side by side (tools/z3dmods/vine_walls.py, vine_tubes.py). Ivy, the player's other
+// 3D choice, is the lawn's (video_core/lawn.h).
+enum class VineStyle : u8 {
+    // The climbing card's painting in relief: two cells an instance, each 16 floats (the card's
+    // point at the cell's corner and the wall's distance behind it, the cell's edges along the
+    // texture's columns and rows with its first texture coordinates, then the corners' heights,
+    // the card's colour and the cell's texture step as bits), drawn by the card's own fragment
+    // shader shaded from its texture's normal map, then its shadow multiplied onto the wall.
+    Relief = 0,
+    // Designed bark vines: a tube segment an instance, two ends of 16 floats each (where the
+    // vine's middle runs and its radius, the way it runs and the normal scale, the way out of the
+    // wall and how far along the vine, the bark's colour and the distance from the wall), drawn
+    // with the vines' own bark fragment shader.
+    Tubes = 1,
+};
+// A vine draw's vertex layout keeps its style above its position's input register plus one.
+inline constexpr u32 VINE_STYLE_SHIFT = 5;
+inline constexpr u32 VINE_REGISTER_MASK = (1u << VINE_STYLE_SHIFT) - 1;
+
+// One instance of a scene's vines, 32 floats laid out as its style says.
 struct VineInstance {
-    float x;
-    float y;
-    float z;
-    float wall;
-    float across_x;
-    float across_y;
-    float across_z;
-    float unused0;
-    float down_x;
-    float down_y;
-    float down_z;
-    float unused1;
-    // The way out of the card, and the marker's normal scale: the marker's normals are read as the
-    // game reads its arrays, so the shader writes a unit normal divided by the scale the game
-    // multiplies it by.
-    float out_x;
-    float out_y;
-    float out_z;
-    float normal_scale;
-    // The texture coordinates at the first corner and their steps across and down the cell.
-    float u;
-    float v;
-    float u_step;
-    float v_step;
-    std::array<float, 4> heights;
-    // The card's vertex colour there, 0 to 1.
-    float red;
-    float green;
-    float blue;
-    float unused2;
-    std::array<float, 4> unused3;
+    std::array<float, 32> words;
 };
 static_assert(sizeof(VineInstance) == 128);
 
+// Where the player stands, which the relief lies down round so a climbing player stays in front
+// of it; `present` false for none.
+struct VinePlayer {
+    std::array<float, 3> position{};
+    bool present{};
+};
+
 // A scene's vines: the marker draw whose position array starts at `marker` (its normals at
-// `normals`) is drawn once a cell.
+// `normals`) is drawn once an instance, in `style`.
 struct VineScene {
     PAddr marker{};
     PAddr normals{};
+    VineStyle style{};
     std::vector<VineInstance> instances;
 };
 
