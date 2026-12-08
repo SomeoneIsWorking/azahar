@@ -110,6 +110,9 @@ public:
     /// The lawn drawn at its marker's draw from now on; none draws no lawn
     virtual void SetLawn([[maybe_unused]] std::shared_ptr<const LawnScene> lawn) {}
 
+    /// The ivy drawn at its marker's draw from now on; none draws no ivy
+    virtual void SetIvy([[maybe_unused]] std::shared_ptr<const LawnScene> ivy) {}
+
     static void SetSwitchDiskResourcesCallback(const DiskResourceLoadCallback& callback) {
         switch_disk_resources_callback = callback;
     }

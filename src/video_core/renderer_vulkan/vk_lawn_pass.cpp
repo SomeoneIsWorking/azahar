@@ -27,6 +27,8 @@ constexpr std::array<float, 3> LAWN_RINGS = {450.0f, 900.0f, 1500.0f};
 constexpr std::array<u32, 3> LAWN_THINNING = {1, 2, 4};
 // Cells more than this far off the camera's heading, in its cosine, are behind the view.
 constexpr float LAWN_SIDE = 0.4f;
+// Ivy within this distance of the eye, in world units, draws; it never thins.
+constexpr float IVY_REACH = 1500.0f;
 
 // The marker's first indices a run draws: whole blades, at least one.
 u32 BladeIndices(u32 index_count, u32 detail) {
@@ -35,14 +37,22 @@ u32 BladeIndices(u32 index_count, u32 detail) {
 
 } // namespace
 
-LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_)
-    : instance{instance_}, scheduler{scheduler_},
-      supported{instance.MaxVertexInputAttributes() >= LAWN_LOCATION + 2 &&
+LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_, VideoCore::LawnKind kind_)
+    : instance{instance_}, scheduler{scheduler_}, kind{kind_},
+      supported{instance.MaxVertexInputAttributes() >= LAWN_LOCATION + LawnInputs(kind) &&
                 instance.MaxVertexInputBindings() > LAWN_BINDING} {
     if (!supported) {
-        LOG_WARNING(Render_Vulkan, "No lawn: the device takes {} vertex inputs and {} bindings",
-                    instance.MaxVertexInputAttributes(), instance.MaxVertexInputBindings());
+        LOG_WARNING(Render_Vulkan, "No {}: the device takes {} vertex inputs and {} bindings",
+                    Name(), instance.MaxVertexInputAttributes(), instance.MaxVertexInputBindings());
     }
+}
+
+std::string_view LawnPass::Name() const {
+    return kind == VideoCore::LawnKind::Ivy ? "ivy" : "lawn";
+}
+
+std::size_t LawnPass::Count() const {
+    return kind == VideoCore::LawnKind::Ivy ? scene->ivy.size() : scene->instances.size();
 }
 
 LawnPass::~LawnPass() {
@@ -51,7 +61,7 @@ LawnPass::~LawnPass() {
     Report("draws", draws_made);
 }
 
-void LawnPass::Report(std::string_view what, std::vector<u32>& counts) {
+void LawnPass::Report(std::string_view what, std::vector<u32>& counts) const {
     if (counts.empty()) {
         return;
     }
@@ -63,8 +73,8 @@ void LawnPass::Report(std::string_view what, std::vector<u32>& counts) {
     const auto at = [&](std::size_t percent) {
         return counts[(counts.size() - 1) * percent / 100];
     };
-    LOG_INFO(Render_Vulkan, "[perf] lawn {}: p50 {} p99 {} max {} {}/lawn draw, total {} {}", what,
-             at(50), at(99), counts.back(), what, total, what);
+    LOG_INFO(Render_Vulkan, "[perf] {} {}: p50 {} p99 {} max {} {}/{} draw, total {} {}", Name(),
+             what, at(50), at(99), counts.back(), what, Name(), total, what);
 }
 
 void LawnPass::Set(std::shared_ptr<const VideoCore::LawnScene> scene_) {
@@ -74,7 +84,7 @@ void LawnPass::Set(std::shared_ptr<const VideoCore::LawnScene> scene_) {
 }
 
 bool LawnPass::Claims(PAddr position_array) const {
-    return supported && scene && scene->marker == position_array && !scene->instances.empty();
+    return supported && scene && scene->marker == position_array && Count() != 0;
 }
 
 void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
@@ -95,7 +105,9 @@ void LawnPass::Upload() {
     scheduler.Finish();
     Release();
     uploaded = true;
-    const vk::DeviceSize size = scene->instances.size() * sizeof(VideoCore::LawnInstance);
+    const bool ivy = kind == VideoCore::LawnKind::Ivy;
+    const vk::DeviceSize size = ivy ? scene->ivy.size() * sizeof(VideoCore::IvyInstance)
+                                    : scene->instances.size() * sizeof(VideoCore::LawnInstance);
     const VkBufferCreateInfo buffer_info = {
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
         .size = size,
@@ -111,12 +123,13 @@ void LawnPass::Upload() {
     const VkResult result = vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &alloc_info,
                                             &unsafe_buffer, &allocation, &info);
     if (result != VK_SUCCESS) [[unlikely]] {
-        LOG_CRITICAL(Render_Vulkan, "Failed allocating the lawn's {} tufts with error {}",
-                     scene->instances.size(), result);
+        LOG_CRITICAL(Render_Vulkan, "Failed allocating the {}'s {} instances with error {}", Name(),
+                     Count(), result);
         UNREACHABLE();
     }
     buffer = vk::Buffer{unsafe_buffer};
-    std::memcpy(info.pMappedData, scene->instances.data(), size);
+    std::memcpy(info.pMappedData,
+                ivy ? static_cast<const void*>(scene->ivy.data()) : scene->instances.data(), size);
     vmaFlushAllocation(instance.GetAllocator(), allocation, 0, VK_WHOLE_SIZE);
 }
 
@@ -135,7 +148,8 @@ void LawnPass::Pick(const VideoCore::LawnView& view) {
     const float heading_z = view.at[2] - view.eye[2];
     const float heading = std::hypot(heading_x, heading_z);
     const float half_cell = lawn.cell * 0.75f;
-    const float far = LAWN_RINGS.back() + half_cell;
+    const bool ivy = kind == VideoCore::LawnKind::Ivy;
+    const float far = (ivy ? IVY_REACH : LAWN_RINGS.back()) + half_cell;
     const auto clamp_to = [](float value, u32 count) {
         return static_cast<u32>(std::clamp(value, 0.0f, static_cast<float>(count - 1)));
     };
@@ -163,10 +177,11 @@ void LawnPass::Pick(const VideoCore::LawnView& view) {
             }
             const auto ring = std::find_if(LAWN_RINGS.begin(), LAWN_RINGS.end(),
                                            [&](float reach) { return distance < reach; });
-            if (ring == LAWN_RINGS.end()) {
+            if (ivy ? distance >= IVY_REACH : ring == LAWN_RINGS.end()) {
                 continue;
             }
-            const u32 detail = LAWN_THINNING[ring - LAWN_RINGS.begin()];
+            // Ivy draws all of its marker: its leaf and its stem step are both whole.
+            const u32 detail = ivy ? 1u : LAWN_THINNING[ring - LAWN_RINGS.begin()];
             if (!runs.empty() && runs.back().first + runs.back().count == first &&
                 runs.back().detail == detail) {
                 runs.back().count += last - first;

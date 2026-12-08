@@ -52,10 +52,15 @@ class RenderManager;
 constexpr u32 MAX_SHADER_STAGES = 3;
 constexpr u32 MAX_VERTEX_ATTRIBUTES = 16;
 constexpr u32 MAX_VERTEX_BINDINGS = 13;
-// A lawn draw's tufts (VideoCore::LawnInstance): one binding past the game's, two vec4 inputs
-// past the PICA's 16 registers.
+// A lawn draw's tufts (VideoCore::LawnInstance) or ivy (VideoCore::IvyInstance): one binding past
+// the game's, its vec4 inputs past the PICA's 16 registers.
 constexpr u32 LAWN_BINDING = MAX_VERTEX_BINDINGS;
 constexpr u32 LAWN_LOCATION = 16;
+// A marker draw's vec4 inputs an instance: a tuft's two floats, ivy's float and six of bytes
+// (VideoCore::IvyInstance).
+constexpr u32 LawnInputs(VideoCore::LawnKind kind) {
+    return kind == VideoCore::LawnKind::Ivy ? 7 : 2;
+}
 
 /**
  * The pipeline state is tightly packed with bitfields to reduce

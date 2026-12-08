@@ -5,6 +5,7 @@
 #include <string_view>
 #include <fmt/format.h>
 
+#include "video_core/lawn.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/shader/generator/glsl_shader_decompiler.h"
 #include "video_core/shader/generator/glsl_shader_gen.h"
@@ -199,6 +200,83 @@ vec3 LawnPlace(vec3 blade) {
 }
 )";
 
+// An ivy draw's instance (VideoCore::IvyInstance) and the marker vertex placed by it, in world
+// units: the marker's leaf (z 0: x across from -0.5 to 0.5, y from stalk 0 to tip 1) at the stem
+// step's end, or the step itself (z 1 or 2: two crossed strips, x across, y along). The leaf cups
+// and curls back, flutters, and is shaded by its cupped side's turn to a light from above;
+// whatever hangs swings in the lawn's wind, more the freer it hangs. ivy_tint is what multiplies
+// the colour the game's shader made. The scales are tools/z3dmods/ivy.py's.
+constexpr std::string_view IvyPrologue = R"(
+layout(location = 16) in vec4 ivy_place;
+layout(location = 17) in vec4 ivy_axis;
+layout(location = 18) in vec4 ivy_normal;
+layout(location = 19) in vec4 ivy_tip;
+layout(location = 20) in vec4 ivy_facing;
+layout(location = 21) in vec4 ivy_color;
+layout(location = 22) in vec4 ivy_hang;
+
+const float IVY_STEM_WIDTH = 2.0;
+const float IVY_LEAF_LENGTH = 16.0;
+const float IVY_LEAF_WIDTH = 2.0;
+const float IVY_LIGHT_SCALE = 2.0;
+const float IVY_TINT = 2.0;
+const float IVY_LEAF_SHARE = 0.75;
+const float IVY_STALK = 0.3;
+const float IVY_CUP = 0.18;
+const float IVY_CURL = 0.12;
+const float IVY_FLUTTER = 0.08;
+const float IVY_SWING = 0.6;
+const float IVY_STEM_LIGHT = 0.5;
+const vec3 IVY_WIND = vec3(0.8, 0.0, 0.6);
+const vec3 IVY_LIGHT = vec3(0.3, 0.8, 0.5);
+const vec3 IVY_YELLOW = vec3(1.15, 1.0, 0.8);
+const vec3 IVY_BLUE = vec3(0.85, 1.0, 1.1);
+
+vec3 ivy_tint;
+
+vec3 IvyUnit(vec3 v) {
+    return v / max(length(v), 1e-6);
+}
+
+float IvyGust(vec3 world) {
+    float t = lawn_clock.x;
+    return sin(t * 0.06 + dot(world.xz, vec2(0.011, 0.007))) +
+           0.5 * sin(t * 0.11 + dot(world.xz, vec2(-0.009, 0.015)));
+}
+
+vec3 IvyPlace(vec3 marker) {
+    vec3 origin = ivy_place.xyz;
+    float len = ivy_place.w;
+    vec3 axis = IvyUnit(ivy_axis.xyz);
+    vec3 normal = IvyUnit(ivy_normal.xyz);
+    vec3 tint = ivy_color.rgb * IVY_TINT;
+    if (marker.z < 0.5) {
+        float leaf = ivy_normal.w * IVY_LEAF_LENGTH;
+        vec3 tip = IvyUnit(ivy_tip.xyz);
+        vec3 facing = IvyUnit(ivy_facing.xyz);
+        vec3 side = IvyUnit(cross(facing, tip));
+        vec3 base = origin + axis * len + normal * IVY_STALK;
+        vec3 world = base + tip * (marker.y * leaf) +
+                     side * (marker.x * IVY_LEAF_SHARE * ivy_tip.w * IVY_LEAF_WIDTH * leaf) +
+                     facing * ((IVY_CUP * abs(marker.x) * 2.0 - IVY_CURL * marker.y * marker.y) * leaf);
+        vec3 cupped = IvyUnit(facing - side * (sign(marker.x) * IVY_CUP * 2.0));
+        float light = 0.82 + 0.3 * dot(cupped, normalize(IVY_LIGHT));
+        world += facing * (ivy_facing.w * IVY_FLUTTER * marker.y * leaf *
+                           sin(lawn_clock.x * 0.35 + ivy_color.w * 6.2831853));
+        world += IVY_WIND * (IvyGust(base) * IVY_SWING * ivy_hang.y);
+        ivy_tint = tint * mix(IVY_YELLOW, IVY_BLUE, ivy_hang.w) *
+                   (ivy_hang.z * IVY_LIGHT_SCALE * light * (0.75 + 0.25 * marker.y));
+        return world;
+    }
+    vec3 side = IvyUnit(cross(normal, axis));
+    vec3 across = marker.z > 1.5 ? normal : side;
+    vec3 world = origin + axis * (marker.y * len) + across * (marker.x * ivy_axis.w * IVY_STEM_WIDTH);
+    world += IVY_WIND * (IvyGust(world) * IVY_SWING * mix(ivy_hang.x, ivy_hang.y, marker.y));
+    ivy_tint = tint * IVY_STEM_LIGHT;
+    return world;
+}
+)";
+
 std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& config,
                                  const ExtraVSConfig& extra) {
     const bool separable_shader = extra.separable_shader;
@@ -246,10 +324,13 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     }
     out += '\n';
 
-    // A lawn draw is the marker's one tuft drawn once a tuft of the scene (video_core/lawn.h).
-    const u32 lawn_position = config.state.lawn;
+    // A lawn draw is the marker's one tuft drawn once a tuft of the scene, an ivy draw its leaf
+    // and stem step once a leaf or step (video_core/lawn.h).
+    const u8 lawn_mark = config.state.lawn;
+    const bool ivy = lawn_mark != 0 && VideoCore::LawnKindOf(lawn_mark) == VideoCore::LawnKind::Ivy;
+    const u32 lawn_position = lawn_mark != 0 ? VideoCore::LawnRegister(lawn_mark) + 1 : 0;
     if (lawn_position != 0) {
-        out += LawnPrologue;
+        out += ivy ? IvyPrologue : LawnPrologue;
     }
 
     if (extra.use_geometry_shader) {
@@ -342,20 +423,22 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
         }
     }
     if (lawn_position != 0 && used_regs[lawn_position - 1]) {
-        out += fmt::format("vs_in_reg{0}.xyz = LawnPlace(vs_in_reg{0}.xyz);\n", lawn_position - 1);
+        out += fmt::format("vs_in_reg{0}.xyz = {1}(vs_in_reg{0}.xyz);\n", lawn_position - 1,
+                           ivy ? "IvyPlace" : "LawnPlace");
     }
     for (u32 i = 0; i < config.state.num_outputs; ++i) {
         out += fmt::format("    vs_out_attr{} = vec4(0.0, 0.0, 0.0, 1.0);\n", i);
     }
     out += "\n    exec_shader();\n";
     if (lawn_position != 0) {
-        // The tuft's colour multiplies the colour the game's shader made.
+        // The tuft's or the ivy's colour multiplies the colour the game's shader made.
+        const char* tint_name = ivy ? "ivy_tint" : "lawn_tint";
         const auto maps = config.state.gs_state.GetSemanticMaps();
         const auto tint = [&](VSOutputAttributes::Semantic slot, char channel) {
             const auto& map = maps[static_cast<u32>(slot)];
             if (map.attribute_index < config.state.gs_state.gs_output_attributes_count) {
-                out += fmt::format("    vs_out_attr{}.{} *= lawn_tint.{};\n", map.attribute_index,
-                                   "xyzw"[map.component_index], channel);
+                out += fmt::format("    vs_out_attr{}.{} *= {}.{};\n", map.attribute_index,
+                                   "xyzw"[map.component_index], tint_name, channel);
             }
         };
         tint(VSOutputAttributes::COLOR_R, 'r');

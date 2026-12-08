@@ -74,6 +74,7 @@ public:
     /// Switches the disk resources to the specified title
     void SwitchDiskResources(u64 title_id) override;
     void SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) override;
+    void SetIvy(std::shared_ptr<const VideoCore::LawnScene> ivy) override;
 
 private:
     /// Syncs pipeline state from PICA registers
@@ -124,6 +125,9 @@ private:
     /// Creates the vertex layout struct used for software shader pipelines
     void MakeSoftwareVertexLayout();
 
+    /// The pass of a marker draw's mark (VideoCore::LawnMark)
+    LawnPass& MarkerPass(u8 mark);
+
 private:
     const Instance& instance;
     Scheduler& scheduler;
@@ -133,6 +137,7 @@ private:
     TextureRuntime runtime;
     RasterizerCache res_cache;
     LawnPass lawn_pass;
+    LawnPass ivy_pass;
     struct InBetween {
         std::optional<Surface> image;
         PAddr shown_at = 0;
