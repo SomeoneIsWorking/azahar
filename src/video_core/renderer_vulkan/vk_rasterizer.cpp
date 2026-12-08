@@ -67,7 +67,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       pipeline_cache{instance, scheduler, renderpass_cache, update_queue},
       runtime{instance, scheduler, renderpass_cache, update_queue, image_count},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
-      lawn_pass{instance, scheduler},
+      lawn_pass{instance, scheduler}, vine_pass{instance, scheduler},
       stream_buffer{instance, scheduler, BUFFER_USAGE, STREAM_BUFFER_SIZE},
       uniform_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformBuffer,
                      UNIFORM_BUFFER_SIZE},
@@ -253,6 +253,8 @@ void RasterizerVulkan::SetupVertexArray() {
     layout.binding_count = 0;
     layout.attribute_count = 16;
     layout.lawn = 0;
+    layout.vine = 0;
+    layout.vine_normal = 0;
     enable_attributes.fill(false);
 
     u32 buffer_offset = 0;
@@ -294,6 +296,13 @@ void RasterizerVulkan::SetupVertexArray() {
             // The lawn's marker loads its position first from the array the lawn names.
             if (comp == 0 && lawn_pass.Claims(base_address + loader.data_offset)) {
                 layout.lawn = static_cast<u8>(input_reg + 1);
+            }
+            // The vines' marker likewise, and its normals from the array the vines name.
+            if (comp == 0 && vine_pass.Claims(base_address + loader.data_offset)) {
+                layout.vine = static_cast<u8>(input_reg + 1);
+            }
+            if (comp == 0 && vine_pass.ClaimsNormals(base_address + loader.data_offset)) {
+                layout.vine_normal = static_cast<u8>(input_reg + 1);
             }
             offset += vertex_attributes.GetStride(attribute_index);
         }
@@ -465,6 +474,17 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
             pipeline_info.state.vertex_layout.lawn = 0;
         }
     }
+    {
+        VertexLayout& layout = pipeline_info.state.vertex_layout;
+        if (layout.vine != 0 && is_indexed && layout.lawn == 0) {
+            vine_pass.Prepare();
+        } else {
+            layout.vine = 0;
+        }
+        if (layout.vine == 0) {
+            layout.vine_normal = 0;
+        }
+    }
 
     if (!SetupVertexShader()) {
         return false;
@@ -495,12 +515,13 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     };
 
     const bool lawn = pipeline_info.state.vertex_layout.lawn != 0;
-    scheduler.Record([this, params, lawn](vk::CommandBuffer cmdbuf) {
+    const bool vine = pipeline_info.state.vertex_layout.vine != 0;
+    scheduler.Record([this, params, instanced = lawn || vine](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
         cmdbuf.bindVertexBuffers(0, params.binding_count, vertex_buffers.data(), offsets.data());
-        if (lawn) {
+        if (instanced) {
             return;
         }
         if (params.is_indexed) {
@@ -511,6 +532,9 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     });
     if (lawn) {
         lawn_pass.Record(params.vertex_count, params.vertex_offset);
+    }
+    if (vine) {
+        vine_pass.Record(params.vertex_count, params.vertex_offset);
     }
 
     return true;
@@ -602,6 +626,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
 
     // Sync and bind the shader
     pipeline_cache.UseFragmentShader(regs, user_config);
+    if (pipeline_info.state.vertex_layout.vine != 0) {
+        pipeline_cache.UseVineFragmentShader();
+    }
 
     // Sync the LUTs within the texture buffer
     SyncAndUploadLUTs();
@@ -1079,6 +1106,10 @@ void RasterizerVulkan::UploadUniforms(bool accelerate_draw) {
 
 void RasterizerVulkan::SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) {
     lawn_pass.Set(std::move(lawn));
+}
+
+void RasterizerVulkan::SetVines(std::shared_ptr<const VideoCore::VineScene> vines) {
+    vine_pass.Set(std::move(vines));
 }
 
 void RasterizerVulkan::SwitchDiskResources(u64 title_id) {

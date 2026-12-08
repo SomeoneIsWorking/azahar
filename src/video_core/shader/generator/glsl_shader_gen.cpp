@@ -199,6 +199,138 @@ vec3 LawnPlace(vec3 blade) {
 }
 )";
 
+// A vine draw's segment (VideoCore::VineInstance) and the marker's vertex placed on it. A tube
+// vertex's x and y go round the vine (cos and sin) and its z runs from the segment's start (0) to
+// its end (1); each end carries its own frame, so the rings of neighbouring segments meet. A shadow
+// vertex has z 2 to 3 and x -1 or 1: the strip the vine shades on its wall, across the vine and
+// moved away from the light. What the vine shader (GenerateVineFragmentShader) is handed goes out
+// in the interface's own variables.
+constexpr std::string_view VinePrologue = R"(
+layout(location = 16) in vec4 vine_start;
+layout(location = 17) in vec4 vine_start_along;
+layout(location = 18) in vec4 vine_start_out;
+layout(location = 19) in vec4 vine_start_bark;
+layout(location = 20) in vec4 vine_end;
+layout(location = 21) in vec4 vine_end_along;
+layout(location = 22) in vec4 vine_end_out;
+layout(location = 23) in vec4 vine_end_bark;
+
+vec3 vine_normal;
+vec2 vine_ring;
+vec2 vine_length;
+vec2 vine_light;
+vec4 vine_bark;
+float vine_shadow;
+
+vec3 VinePlace(vec3 ring) {
+    bool shadow = ring.z > 1.5;
+    float t = shadow ? ring.z - 2.0 : ring.z;
+    vec3 centre = mix(vine_start.xyz, vine_end.xyz, t);
+    float radius = mix(vine_start.w, vine_end.w, t);
+    vec3 along = normalize(mix(vine_start_along.xyz, vine_end_along.xyz, t));
+    vec3 away = normalize(mix(vine_start_out.xyz, vine_end_out.xyz, t));
+    vec3 side = away - along * dot(away, along);
+    side = length(side) > 0.001 ? normalize(side) : normalize(cross(along, vec3(0.0, 1.0, 0.0)));
+    vec3 other = cross(along, side);
+    // The key light comes from above, a little to one side and off the wall.
+    vec3 up = vec3(0.0, 1.0, 0.0) - away * away.y;
+    up = length(up) > 0.001 ? normalize(up) : other;
+    vec3 right = cross(up, away);
+    vec3 light = normalize(away * 0.7 + up * 0.6 + right * 0.4);
+    vine_light = vec2(dot(light, side), dot(light, other));
+    vine_bark = mix(vine_start_bark, vine_end_bark, t);
+    vine_length = vec2(mix(vine_start_out.w, vine_end_out.w, t), 0.0);
+    if (shadow) {
+        vine_shadow = 1.0;
+        vine_ring = vec2(0.0, ring.x);
+        vine_normal = away / mix(vine_start_along.w, vine_end_along.w, t);
+        vec3 down = light - away * dot(light, away);
+        float off = mix(vine_start_bark.w, vine_end_bark.w, t);
+        vec3 wall = centre - away * radius * (off - 0.08) - down * radius * (0.6 + 0.3 * off);
+        return wall + normalize(cross(away, along)) * ring.x * radius * 1.7;
+    }
+    vine_shadow = 0.0;
+    vine_ring = ring.xy;
+    vec3 normal = ring.x * side + ring.y * other;
+    vine_normal = normal / mix(vine_start_along.w, vine_end_along.w, t);
+    return centre + normal * radius;
+}
+)";
+
+std::string GenerateVineFragmentShader() {
+    std::string out = "#extension GL_ARB_separate_shader_objects : enable\n";
+    const auto input = [&](std::string_view var, int location) {
+        out += fmt::format("layout (location = {}) in {};\n", location, var);
+    };
+    input("vec4 primary_color", ATTRIBUTE_COLOR);
+    input("vec2 texcoord0", ATTRIBUTE_TEXCOORD0);
+    input("vec2 texcoord1", ATTRIBUTE_TEXCOORD1);
+    input("vec2 texcoord2", ATTRIBUTE_TEXCOORD2);
+    input("float texcoord0_w", ATTRIBUTE_TEXCOORD0_W);
+    input("vec4 normquat", ATTRIBUTE_NORMQUAT);
+    input("vec3 view", ATTRIBUTE_VIEW);
+    out += R"(
+layout (location = 0) out vec4 color;
+
+// texcoord0: where round the vine (x off the wall, y across it); texcoord1.x: how far along the
+// vine, in world units; texcoord2: the key light round the vine; texcoord0_w: 1 on the shadow strip;
+// normquat: the bark's colour (rgb).
+
+// The shadow on the wall, as a share of the bark's colour.
+const float SHADOW = 0.12;
+
+float Hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float Noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(Hash(i), Hash(i + vec2(1.0, 0.0)), f.x),
+               mix(Hash(i + vec2(0.0, 1.0)), Hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+const float BAYER[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+                                3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+
+void main() {
+    if (texcoord0_w > 0.5) {
+        // The shadow on the wall, darkest under the vine and fading to its edges.
+        float fade = 1.0 - smoothstep(0.15, 1.0, abs(texcoord0.y));
+        ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
+        if (fade * 0.85 <= (BAYER[cell.y * 4 + cell.x] + 0.5) / 16.0) {
+            discard;
+        }
+        color = vec4(normquat.rgb * SHADOW, 1.0);
+        return;
+    }
+    vec2 n = normalize(texcoord0);
+    vec2 light = normalize(texcoord2);
+    float lambert = max(dot(n, light), 0.0);
+    // Bark grain: streaks running along the vine, broken now and then.
+    float around = atan(n.y, n.x);
+    float along = texcoord1.x;
+    float grain = 0.5 * Noise(vec2(around * 6.0, along * 0.03)) +
+                  0.3 * Noise(vec2(around * 14.0, along * 0.08)) +
+                  0.2 * Noise(vec2(around * 30.0, along * 0.25));
+    vec3 bark = normquat.rgb * (0.55 + 0.9 * grain);
+    // Knots: small dark spots here and there on the vine, a lighter lip round them.
+    float knot = Noise(vec2(along * 0.12, around * 2.5 + 10.0));
+    bark *= 1.0 - 0.35 * smoothstep(0.72, 0.95, knot) + 0.1 * smoothstep(0.6, 0.72, knot);
+    // The side against the wall is in the wall's shadow; the rim where it meets the wall darkest.
+    float contact = smoothstep(-0.95, 0.15, n.x);
+    float shade = 0.18 + 0.95 * lambert;
+    vec3 lit = bark * shade * mix(0.35, 1.0, contact);
+    // A soft highlight along the vine where the light glances towards the eye (off the wall).
+    vec2 halfway = normalize(light + vec2(1.0, 0.0));
+    lit += vec3(1.0, 0.9, 0.7) * 0.22 * pow(max(dot(n, halfway), 0.0), 18.0) * (0.6 + 0.4 * grain);
+    color = vec4(lit, 1.0);
+}
+)";
+    return out;
+}
+
 std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& config,
                                  const ExtraVSConfig& extra) {
     const bool separable_shader = extra.separable_shader;
@@ -250,6 +382,11 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     const u32 lawn_position = config.state.lawn;
     if (lawn_position != 0) {
         out += LawnPrologue;
+    }
+    const u32 vine_position = config.state.vine;
+    const u32 vine_normal = config.state.vine_normal;
+    if (vine_position != 0) {
+        out += VinePrologue;
     }
 
     if (extra.use_geometry_shader) {
@@ -327,6 +464,14 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
 
         out += "    texcoord2 = vec2(" + semantic(VSOutputAttributes::TEXCOORD2_U) + ", " +
                semantic(VSOutputAttributes::TEXCOORD2_V) + ");\n\n";
+        if (config.state.vine != 0) {
+            // A vine draw hands the vine shader its own values instead (VinePrologue).
+            out += "    texcoord0 = vine_ring;\n";
+            out += "    texcoord1 = vine_length;\n";
+            out += "    texcoord2 = vine_light;\n";
+            out += "    texcoord0_w = vine_shadow;\n";
+            out += "    normquat = vine_bark;\n";
+        }
         out += "}\n";
     }
 
@@ -344,23 +489,29 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     if (lawn_position != 0 && used_regs[lawn_position - 1]) {
         out += fmt::format("vs_in_reg{0}.xyz = LawnPlace(vs_in_reg{0}.xyz);\n", lawn_position - 1);
     }
+    if (vine_position != 0 && used_regs[vine_position - 1]) {
+        out += fmt::format("vs_in_reg{0}.xyz = VinePlace(vs_in_reg{0}.xyz);\n", vine_position - 1);
+        if (vine_normal != 0 && used_regs[vine_normal - 1]) {
+            out += fmt::format("vs_in_reg{0}.xyz = vine_normal;\n", vine_normal - 1);
+        }
+    }
     for (u32 i = 0; i < config.state.num_outputs; ++i) {
         out += fmt::format("    vs_out_attr{} = vec4(0.0, 0.0, 0.0, 1.0);\n", i);
     }
     out += "\n    exec_shader();\n";
+    const auto maps = config.state.gs_state.GetSemanticMaps();
+    const auto set = [&](VSOutputAttributes::Semantic slot, std::string_view op, std::string_view value) {
+        const auto& map = maps[static_cast<u32>(slot)];
+        if (map.attribute_index < config.state.gs_state.gs_output_attributes_count) {
+            out += fmt::format("    vs_out_attr{}.{} {} {};\n", map.attribute_index,
+                               "xyzw"[map.component_index], op, value);
+        }
+    };
     if (lawn_position != 0) {
         // The tuft's colour multiplies the colour the game's shader made.
-        const auto maps = config.state.gs_state.GetSemanticMaps();
-        const auto tint = [&](VSOutputAttributes::Semantic slot, char channel) {
-            const auto& map = maps[static_cast<u32>(slot)];
-            if (map.attribute_index < config.state.gs_state.gs_output_attributes_count) {
-                out += fmt::format("    vs_out_attr{}.{} *= lawn_tint.{};\n", map.attribute_index,
-                                   "xyzw"[map.component_index], channel);
-            }
-        };
-        tint(VSOutputAttributes::COLOR_R, 'r');
-        tint(VSOutputAttributes::COLOR_G, 'g');
-        tint(VSOutputAttributes::COLOR_B, 'b');
+        set(VSOutputAttributes::COLOR_R, "*=", "lawn_tint.r");
+        set(VSOutputAttributes::COLOR_G, "*=", "lawn_tint.g");
+        set(VSOutputAttributes::COLOR_B, "*=", "lawn_tint.b");
     }
     out += "    EmitVtx();\n}\n\n";
 

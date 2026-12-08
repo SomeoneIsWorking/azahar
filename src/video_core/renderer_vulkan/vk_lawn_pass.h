@@ -9,8 +9,7 @@
 #include <vector>
 #include "video_core/lawn.h"
 #include "video_core/renderer_vulkan/vk_common.h"
-
-VK_DEFINE_HANDLE(VmaAllocation)
+#include "video_core/renderer_vulkan/vk_instance_buffer.h"
 
 namespace Pica::Shader::Generator {
 struct VSUniformData;
@@ -51,8 +50,6 @@ public:
     };
 
 private:
-    void Upload();
-    void Release();
     void Pick(const VideoCore::LawnView& view);
     // One [perf] line of a count per lawn draw, at the pass's end.
     static void Report(std::string_view what, std::vector<u32>& counts);
@@ -62,8 +59,7 @@ private:
     const bool supported;
     std::shared_ptr<const VideoCore::LawnScene> scene;
     bool uploaded = false;
-    vk::Buffer buffer{};
-    VmaAllocation allocation{};
+    InstanceBuffer buffer;
     std::vector<Run> runs;
     std::vector<u32> blades_drawn;
     std::vector<u32> draws_made;

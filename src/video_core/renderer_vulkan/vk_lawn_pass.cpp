@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstring>
 #include <string_view>
 #include "common/assert.h"
 #include "common/logging/log.h"
@@ -14,8 +13,6 @@
 #include "video_core/renderer_vulkan/vk_lawn_pass.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/shader/generator/shader_uniforms.h"
-
-#include <vk_mem_alloc.h>
 
 namespace Vulkan {
 
@@ -38,7 +35,8 @@ u32 BladeIndices(u32 index_count, u32 detail) {
 LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_)
     : instance{instance_}, scheduler{scheduler_},
       supported{instance.MaxVertexInputAttributes() >= LAWN_LOCATION + 2 &&
-                instance.MaxVertexInputBindings() > LAWN_BINDING} {
+                instance.MaxVertexInputBindings() > LAWN_BINDING},
+      buffer{instance_, scheduler_} {
     if (!supported) {
         LOG_WARNING(Render_Vulkan, "No lawn: the device takes {} vertex inputs and {} bindings",
                     instance.MaxVertexInputAttributes(), instance.MaxVertexInputBindings());
@@ -46,7 +44,6 @@ LawnPass::LawnPass(const Instance& instance_, Scheduler& scheduler_)
 }
 
 LawnPass::~LawnPass() {
-    Release();
     Report("blades", blades_drawn);
     Report("draws", draws_made);
 }
@@ -79,7 +76,9 @@ bool LawnPass::Claims(PAddr position_array) const {
 
 void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
     if (!uploaded) {
-        Upload();
+        uploaded = true;
+        buffer.Fill(scene->instances.data(),
+                    scene->instances.size() * sizeof(VideoCore::LawnInstance), "the lawn's tufts");
     }
     const VideoCore::LawnView view = scene->view();
     vs_data.lawn_clock = Common::Vec4f{view.ticks, 0.0f, 0.0f, 0.0f};
@@ -88,44 +87,6 @@ void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
         vs_data.lawn_trail[i] = Common::Vec4f{point[0], point[1], point[2], point[3]};
     }
     Pick(view);
-}
-
-void LawnPass::Upload() {
-    // The buffer may still be read by recorded draws.
-    scheduler.Finish();
-    Release();
-    uploaded = true;
-    const vk::DeviceSize size = scene->instances.size() * sizeof(VideoCore::LawnInstance);
-    const VkBufferCreateInfo buffer_info = {
-        .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-        .size = size,
-        .usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-    };
-    const VmaAllocationCreateInfo alloc_info = {
-        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT |
-                 VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
-        .usage = VMA_MEMORY_USAGE_AUTO,
-    };
-    VkBuffer unsafe_buffer{};
-    VmaAllocationInfo info{};
-    const VkResult result = vmaCreateBuffer(instance.GetAllocator(), &buffer_info, &alloc_info,
-                                            &unsafe_buffer, &allocation, &info);
-    if (result != VK_SUCCESS) [[unlikely]] {
-        LOG_CRITICAL(Render_Vulkan, "Failed allocating the lawn's {} tufts with error {}",
-                     scene->instances.size(), result);
-        UNREACHABLE();
-    }
-    buffer = vk::Buffer{unsafe_buffer};
-    std::memcpy(info.pMappedData, scene->instances.data(), size);
-    vmaFlushAllocation(instance.GetAllocator(), allocation, 0, VK_WHOLE_SIZE);
-}
-
-void LawnPass::Release() {
-    if (buffer) {
-        vmaDestroyBuffer(instance.GetAllocator(), static_cast<VkBuffer>(buffer), allocation);
-        buffer = vk::Buffer{};
-        allocation = {};
-    }
 }
 
 void LawnPass::Pick(const VideoCore::LawnView& view) {
@@ -188,7 +149,7 @@ void LawnPass::Record(u32 index_count, s32 vertex_offset) {
     blades_drawn.push_back(blades);
     draws_made.push_back(static_cast<u32>(runs.size()));
     scheduler.Record(
-        [buffer = buffer, runs = runs, index_count, vertex_offset](vk::CommandBuffer cmdbuf) {
+        [buffer = buffer.Handle(), runs = runs, index_count, vertex_offset](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindVertexBuffers(LAWN_BINDING, buffer, vk::DeviceSize{0});
             for (const Run& run : runs) {
                 cmdbuf.drawIndexed(BladeIndices(index_count, run.detail), run.count, 0,
