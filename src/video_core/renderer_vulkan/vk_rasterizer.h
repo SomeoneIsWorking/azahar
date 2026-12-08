@@ -76,6 +76,7 @@ public:
     void SwitchDiskResources(u64 title_id) override;
     void SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) override;
     void SetVines(std::shared_ptr<const VideoCore::VineScene> vines) override;
+    void SetVinePlayer(const VideoCore::VinePlayer& player) override;
 
 private:
     /// Syncs pipeline state from PICA registers
@@ -90,6 +91,9 @@ private:
 
     /// Syncs all utility textures in the fragment shader.
     void SyncUtilityTextures(const Framebuffer* framebuffer);
+
+    /// Draws the relief vines' shadow after their cells (the marker's draw again, blended).
+    void RecordVineShadow(u32 index_count, s32 vertex_offset, bool wait_built);
 
     /// Binds the card texture's normal map for a vine draw's shading.
     void BindVineNormals(vk::DescriptorSet utility_set);

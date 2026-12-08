@@ -33,12 +33,14 @@ bool VinePass::ClaimsNormals(PAddr array) const {
     return supported && scene && scene->normals == array && !scene->instances.empty();
 }
 
-void VinePass::Prepare() {
+void VinePass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
     if (!uploaded) {
         uploaded = true;
         buffer.Fill(scene->instances.data(),
-                    scene->instances.size() * sizeof(VideoCore::VineInstance), "the vines' segments");
+                    scene->instances.size() * sizeof(VideoCore::VineInstance), "the vines' instances");
     }
+    vs_data.vine_player = Common::Vec4f{player.position[0], player.position[1],
+                                        player.position[2], player.present ? 1.0f : 0.0f};
 }
 
 void VinePass::Record(u32 index_count, s32 vertex_offset) {

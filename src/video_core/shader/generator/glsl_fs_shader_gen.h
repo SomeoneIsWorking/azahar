@@ -20,6 +20,9 @@ private:
     /// Shades a vine draw's cell from its normal map, or draws its shadow.
     void WriteVine();
 
+    /// The relief vines' shadow: the factor its pass multiplies what is drawn by.
+    void WriteVineShadow();
+
     /// Undos the host perspective transformation and applies the PICA one
     void WriteDepth();
 

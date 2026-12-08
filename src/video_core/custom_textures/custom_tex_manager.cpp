@@ -298,9 +298,11 @@ void CustomTexManager::DumpTexture(const SurfaceParams& params, u32 level, std::
 }
 
 Material* CustomTexManager::GetMaterial(u64 data_hash) {
-    if (const auto selected = variant_maps.find(variant); selected != variant_maps.end()) {
-        if (const auto it = selected->second.find(data_hash); it != selected->second.end()) {
-            return it->second.get();
+    for (const std::string& name : selected) {
+        if (const auto map = variant_maps.find(name); map != variant_maps.end()) {
+            if (const auto it = map->second.find(data_hash); it != map->second.end()) {
+                return it->second.get();
+            }
         }
     }
     const auto it = material_map.find(data_hash);
@@ -315,8 +317,18 @@ bool CustomTexManager::SelectVariant(const std::string& name) {
     if (name == variant) {
         return false;
     }
-    const bool changed = variant_maps.contains(variant) || variant_maps.contains(name);
+    std::vector<std::string> names;
+    for (std::size_t start = 0; start < name.size();) {
+        const std::size_t end = std::min(name.find('+', start), name.size());
+        if (end > start) {
+            names.emplace_back(name.substr(start, end - start));
+        }
+        start = end + 1;
+    }
+    const auto known = [this](const std::string& one) { return variant_maps.contains(one); };
+    const bool changed = std::ranges::any_of(selected, known) || std::ranges::any_of(names, known);
     variant = name;
+    selected = std::move(names);
     return changed;
 }
 
