@@ -91,6 +91,9 @@ private:
     /// Syncs all utility textures in the fragment shader.
     void SyncUtilityTextures(const Framebuffer* framebuffer);
 
+    /// Binds the card texture's normal map for a vine draw's shading.
+    void BindVineNormals(vk::DescriptorSet utility_set);
+
     /// Binds the PICA shadow cube required for shadow mapping
     void BindShadowCube(const Pica::TexturingRegs::FullTextureConfig& texture,
                         vk::DescriptorSet texture_set);

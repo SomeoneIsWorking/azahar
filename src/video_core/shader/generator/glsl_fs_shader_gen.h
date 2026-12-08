@@ -17,6 +17,9 @@ public:
     std::string Generate();
 
 private:
+    /// Shades a vine draw's cell from its normal map, or draws its shadow.
+    void WriteVine();
+
     /// Undos the host perspective transformation and applies the PICA one
     void WriteDepth();
 

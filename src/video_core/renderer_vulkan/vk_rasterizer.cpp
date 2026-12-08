@@ -624,11 +624,9 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     SyncTextureUnits(framebuffer);
     SyncUtilityTextures(framebuffer);
 
-    // Sync and bind the shader
+    // Sync and bind the shader; a vine draw's is the card's, shaded from its normal map.
+    user_config.vine.Assign(pipeline_info.state.vertex_layout.vine != 0 ? 1 : 0);
     pipeline_cache.UseFragmentShader(regs, user_config);
-    if (pipeline_info.state.vertex_layout.vine != 0) {
-        pipeline_cache.UseVineFragmentShader();
-    }
 
     // Sync the LUTs within the texture buffer
     SyncAndUploadLUTs();
@@ -768,6 +766,30 @@ void RasterizerVulkan::SyncUtilityTextures(const Framebuffer* framebuffer) {
         Surface& null_surface = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID);
         update_queue.AddStorageImage(utility_set, 0, null_surface.StorageView());
     }
+
+    if (pipeline_info.state.vertex_layout.vine != 0) {
+        BindVineNormals(utility_set);
+    }
+}
+
+void RasterizerVulkan::BindVineNormals(vk::DescriptorSet utility_set) {
+    // A vine draw shades its cells from the normal map the texture pack gives the card's texture
+    // (tex1_..._mip0.norm.png); without one they are flat.
+    const auto texture = regs.texturing.GetTextures()[0];
+    if (texture.enabled) {
+        Surface& surface = res_cache.GetTextureSurface(texture);
+        if (surface.HasNormalMap()) {
+            Sampler& sampler = res_cache.GetSampler(texture.config);
+            update_queue.AddImageSampler(utility_set, 1, 0,
+                                         surface.ImageView(ViewType::Sample, Type::Custom),
+                                         sampler.Handle());
+            return;
+        }
+    }
+    Surface& null_surface = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID);
+    const Sampler& null_sampler = res_cache.GetSampler(VideoCore::NULL_SURFACE_ID);
+    update_queue.AddImageSampler(utility_set, 1, 0, null_surface.ImageView(),
+                                 null_sampler.Handle());
 }
 
 void RasterizerVulkan::BindShadowCube(const Pica::TexturingRegs::FullTextureConfig& texture,
