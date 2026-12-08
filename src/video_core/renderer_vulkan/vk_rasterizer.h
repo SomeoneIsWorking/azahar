@@ -77,6 +77,7 @@ public:
     void SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) override;
     void SetVines(std::shared_ptr<const VideoCore::VineScene> vines) override;
     void SetVinePlayer(const VideoCore::VinePlayer& player) override;
+    void SetIvy(std::shared_ptr<const VideoCore::LawnScene> ivy) override;
 
 private:
     /// Syncs pipeline state from PICA registers
@@ -133,6 +134,9 @@ private:
     /// Creates the vertex layout struct used for software shader pipelines
     void MakeSoftwareVertexLayout();
 
+    /// The pass of a marker draw's mark (VideoCore::LawnMark)
+    LawnPass& MarkerPass(u8 mark);
+
 private:
     const Instance& instance;
     Scheduler& scheduler;
@@ -142,6 +146,7 @@ private:
     TextureRuntime runtime;
     RasterizerCache res_cache;
     LawnPass lawn_pass;
+    LawnPass ivy_pass;
     VinePass vine_pass;
     struct InBetween {
         std::optional<Surface> image;
