@@ -23,8 +23,6 @@ struct MemoryFillConfig;
 namespace VideoCore {
 
 struct LawnScene;
-struct VineScene;
-struct VinePlayer;
 
 /// The cache's tracked state for a leak check, one line per surface, dirty interval, cached page
 /// run and texture cube, keyed by what the line describes
@@ -111,12 +109,6 @@ public:
 
     /// The lawn drawn at its marker's draw from now on; none draws no lawn
     virtual void SetLawn([[maybe_unused]] std::shared_ptr<const LawnScene> lawn) {}
-
-    /// The vines drawn at their marker's draw from now on; none draws no vines
-    virtual void SetVines([[maybe_unused]] std::shared_ptr<const VineScene> vines) {}
-
-    /// Where the player stands for the vines from the next frame on
-    virtual void SetVinePlayer([[maybe_unused]] const VinePlayer& player) {}
 
     /// The ivy drawn at its marker's draw from now on; none draws no ivy
     virtual void SetIvy([[maybe_unused]] std::shared_ptr<const LawnScene> ivy) {}

@@ -7,7 +7,6 @@
 #include "common/hash.h"
 #include "common/thread_worker.h"
 #include "video_core/lawn.h"
-#include "video_core/vines.h"
 #include "video_core/pica/regs_pipeline.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
@@ -57,9 +56,6 @@ constexpr u32 MAX_VERTEX_BINDINGS = 13;
 // the game's, its vec4 inputs past the PICA's 16 registers.
 constexpr u32 LAWN_BINDING = MAX_VERTEX_BINDINGS;
 constexpr u32 LAWN_LOCATION = 16;
-// A vine draw's segments (VideoCore::VineInstance) take the same binding, eight vec4 inputs.
-constexpr u32 VINE_LOCATION = 16;
-constexpr u32 VINE_INPUTS = 8;
 // A marker draw's vec4 inputs an instance: a tuft's two floats, ivy's float and six of bytes
 // (VideoCore::IvyInstance).
 constexpr u32 LawnInputs(VideoCore::LawnKind kind) {
@@ -205,9 +201,6 @@ struct VertexLayout {
     u8 attribute_count;
     // A lawn draw's position input register plus one, 0 for a draw of one instance.
     u8 lawn;
-    // A vine draw's position and normal input registers plus one, 0 for a draw of one instance.
-    u8 vine;
-    u8 vine_normal;
     std::array<VertexBinding, MAX_VERTEX_BINDINGS> bindings;
     std::array<VertexAttribute, MAX_VERTEX_ATTRIBUTES> attributes;
 
@@ -222,7 +215,7 @@ struct VertexLayout {
 
                                    // fields
                                    FIELD_HASH(binding_count), FIELD_HASH(attribute_count),
-                                   FIELD_HASH(lawn), FIELD_HASH(vine), FIELD_HASH(vine_normal),
+                                   FIELD_HASH(lawn),
                                    FIELD_HASH(bindings), FIELD_HASH(attributes),
 
                                    // nested layout

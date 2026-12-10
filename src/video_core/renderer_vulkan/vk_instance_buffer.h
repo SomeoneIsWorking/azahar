@@ -16,7 +16,7 @@ class Instance;
 class Scheduler;
 
 // A host-written vertex buffer of per-instance data a marker's draw is drawn with (the lawn's
-// tufts, the vines' segments), filled once and read by every draw until it is filled again.
+// tufts, the ivy's leaves), filled once and read by every draw until it is filled again.
 class InstanceBuffer {
 public:
     InstanceBuffer(const Instance& instance, Scheduler& scheduler);
