@@ -112,9 +112,8 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     const u32 stride_alignment = instance.GetMinVertexStrideAlignment();
     const auto& layout = info.state.vertex_layout;
     const bool lawn = layout.lawn != 0;
-    const bool vine = layout.vine != 0;
-    // A lawn, ivy or vine draw is drawn once an instance of the host's buffer.
-    const bool instanced = lawn || vine;
+    // A lawn or ivy draw is drawn once an instance of the host's buffer.
+    const bool instanced = lawn;
     const VideoCore::LawnKind lawn_kind = lawn ? VideoCore::LawnKindOf(layout.lawn)
                                                : VideoCore::LawnKind::Grass;
     const bool ivy = lawn && lawn_kind == VideoCore::LawnKind::Ivy;
@@ -133,15 +132,14 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     if (instanced) {
         bindings[layout.binding_count] = vk::VertexInputBindingDescription{
             .binding = LAWN_BINDING,
-            .stride = static_cast<u32>(!lawn ? sizeof(VideoCore::VineInstance)
-                                       : ivy ? sizeof(VideoCore::IvyInstance)
-                                             : sizeof(VideoCore::LawnInstance)),
+            .stride = static_cast<u32>(ivy ? sizeof(VideoCore::IvyInstance)
+                                           : sizeof(VideoCore::LawnInstance)),
             .inputRate = vk::VertexInputRate::eInstance,
         };
     }
 
     std::array<vk::VertexInputAttributeDescription,
-               MAX_VERTEX_ATTRIBUTES + std::max(VINE_INPUTS, LawnInputs(VideoCore::LawnKind::Ivy))>
+               MAX_VERTEX_ATTRIBUTES + LawnInputs(VideoCore::LawnKind::Ivy)>
         attributes;
     for (u32 i = 0; i < layout.attribute_count; i++) {
         const auto& attr = layout.attributes[i];
@@ -163,13 +161,11 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
 
     u32 attribute_count = layout.attribute_count;
     if (instanced) {
-        const u32 first = lawn ? LAWN_LOCATION : VINE_LOCATION;
-        const u32 inputs = lawn ? LawnInputs(lawn_kind) : VINE_INPUTS;
-        for (u32 i = 0; i < inputs; i++) {
+        for (u32 i = 0; i < LawnInputs(lawn_kind); i++) {
             // Ivy's first input is floats, its next four signed bytes, its last two unsigned.
             const bool bytes = ivy && i > 0;
             attributes[attribute_count++] = vk::VertexInputAttributeDescription{
-                .location = first + i,
+                .location = LAWN_LOCATION + i,
                 .binding = LAWN_BINDING,
                 .format = !bytes  ? vk::Format::eR32G32B32A32Sfloat
                           : i < 5 ? vk::Format::eR8G8B8A8Snorm

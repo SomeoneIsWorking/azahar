@@ -68,7 +68,7 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
       runtime{instance, scheduler, renderpass_cache, update_queue, image_count},
       res_cache{memory, custom_tex_manager, runtime, regs, renderer},
       lawn_pass{instance, scheduler, VideoCore::LawnKind::Grass},
-      ivy_pass{instance, scheduler, VideoCore::LawnKind::Ivy}, vine_pass{instance, scheduler},
+      ivy_pass{instance, scheduler, VideoCore::LawnKind::Ivy},
       stream_buffer{instance, scheduler, BUFFER_USAGE, STREAM_BUFFER_SIZE},
       uniform_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformBuffer,
                      UNIFORM_BUFFER_SIZE},
@@ -254,8 +254,6 @@ void RasterizerVulkan::SetupVertexArray() {
     layout.binding_count = 0;
     layout.attribute_count = 16;
     layout.lawn = 0;
-    layout.vine = 0;
-    layout.vine_normal = 0;
     enable_attributes.fill(false);
 
     u32 buffer_offset = 0;
@@ -301,14 +299,6 @@ void RasterizerVulkan::SetupVertexArray() {
                         layout.lawn = VideoCore::LawnMark(input_reg, pass->Kind());
                     }
                 }
-            }
-            // The vines' marker likewise, and its normals from the array the vines name.
-            if (comp == 0 && vine_pass.Claims(base_address + loader.data_offset)) {
-                layout.vine = static_cast<u8>(
-                    (input_reg + 1) | static_cast<u32>(vine_pass.Style()) << VideoCore::VINE_STYLE_SHIFT);
-            }
-            if (comp == 0 && vine_pass.ClaimsNormals(base_address + loader.data_offset)) {
-                layout.vine_normal = static_cast<u8>(input_reg + 1);
             }
             offset += vertex_attributes.GetStride(attribute_index);
         }
@@ -480,18 +470,6 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
             pipeline_info.state.vertex_layout.lawn = 0;
         }
     }
-    {
-        VertexLayout& layout = pipeline_info.state.vertex_layout;
-        if (layout.vine != 0 && is_indexed && layout.lawn == 0) {
-            vine_pass.Prepare(vs_data);
-            vs_data_dirty = true;
-        } else {
-            layout.vine = 0;
-        }
-        if (layout.vine == 0) {
-            layout.vine_normal = 0;
-        }
-    }
 
     if (!SetupVertexShader()) {
         return false;
@@ -523,8 +501,7 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
 
     const u8 lawn_mark = pipeline_info.state.vertex_layout.lawn;
     const bool lawn = lawn_mark != 0;
-    const bool vine = pipeline_info.state.vertex_layout.vine != 0;
-    scheduler.Record([this, params, instanced = lawn || vine](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([this, params, instanced = lawn](vk::CommandBuffer cmdbuf) {
         std::array<vk::DeviceSize, 16> offsets;
         std::transform(params.bindings.begin(), params.bindings.end(), offsets.begin(),
                        [](u32 offset) { return static_cast<vk::DeviceSize>(offset); });
@@ -541,35 +518,8 @@ bool RasterizerVulkan::AccelerateDrawBatchInternal(bool is_indexed) {
     if (lawn) {
         MarkerPass(lawn_mark).Record(params.vertex_count, params.vertex_offset);
     }
-    if (vine) {
-        vine_pass.Record(params.vertex_count, params.vertex_offset);
-        if (vine_pass.Style() == VideoCore::VineStyle::Relief) {
-            RecordVineShadow(params.vertex_count, params.vertex_offset, wait_built);
-        }
-    }
 
     return true;
-}
-
-void RasterizerVulkan::RecordVineShadow(u32 index_count, s32 vertex_offset, bool wait_built) {
-    // The relief's shadow: its cells again, laid on the wall, their colour (WriteVineShadow)
-    // multiplying what is drawn there, without writing depth.
-    PipelineInfo shadow = pipeline_info;
-    auto& blending = shadow.state.blending;
-    blending.blend_enable = 1;
-    blending.src_color_blend_factor.Assign(Pica::FramebufferRegs::BlendFactor::DestColor);
-    blending.dst_color_blend_factor.Assign(Pica::FramebufferRegs::BlendFactor::Zero);
-    blending.color_blend_eq.Assign(Pica::FramebufferRegs::BlendEquation::Add);
-    blending.src_alpha_blend_factor.Assign(Pica::FramebufferRegs::BlendFactor::Zero);
-    blending.dst_alpha_blend_factor.Assign(Pica::FramebufferRegs::BlendFactor::One);
-    blending.alpha_blend_eq.Assign(Pica::FramebufferRegs::BlendEquation::Add);
-    shadow.state.depth_stencil.depth_write_enable.Assign(0);
-    Pica::Shader::UserConfig user = user_config;
-    user.vine.Assign(Pica::Shader::VINE_SHADOW);
-    pipeline_cache.UseFragmentShader(regs, user);
-    if (pipeline_cache.BindPipeline(shadow, wait_built)) {
-        vine_pass.Record(index_count, vertex_offset);
-    }
 }
 
 void RasterizerVulkan::SetupIndexArray() {
@@ -656,15 +606,8 @@ bool RasterizerVulkan::Draw(bool accelerate, bool is_indexed) {
     SyncTextureUnits(framebuffer);
     SyncUtilityTextures(framebuffer);
 
-    // Sync and bind the shader; a relief vine draw's is the card's, shaded from its normal map,
-    // a tube vine draw's the bark shader.
-    const bool vine = pipeline_info.state.vertex_layout.vine != 0;
-    const bool tubes = vine && vine_pass.Style() == VideoCore::VineStyle::Tubes;
-    user_config.vine.Assign(vine && !tubes ? Pica::Shader::VINE_RELIEF : 0);
+    // Sync and bind the shader
     pipeline_cache.UseFragmentShader(regs, user_config);
-    if (tubes) {
-        pipeline_cache.UseTubeFragmentShader();
-    }
 
     // Sync the LUTs within the texture buffer
     SyncAndUploadLUTs();
@@ -804,30 +747,6 @@ void RasterizerVulkan::SyncUtilityTextures(const Framebuffer* framebuffer) {
         Surface& null_surface = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID);
         update_queue.AddStorageImage(utility_set, 0, null_surface.StorageView());
     }
-
-    if (pipeline_info.state.vertex_layout.vine != 0) {
-        BindVineNormals(utility_set);
-    }
-}
-
-void RasterizerVulkan::BindVineNormals(vk::DescriptorSet utility_set) {
-    // A vine draw shades its cells from the normal map the texture pack gives the card's texture
-    // (tex1_..._mip0.norm.png); without one they are flat.
-    const auto texture = regs.texturing.GetTextures()[0];
-    if (texture.enabled) {
-        Surface& surface = res_cache.GetTextureSurface(texture);
-        if (surface.HasNormalMap()) {
-            Sampler& sampler = res_cache.GetSampler(texture.config);
-            update_queue.AddImageSampler(utility_set, 1, 0,
-                                         surface.ImageView(ViewType::Sample, Type::Custom),
-                                         sampler.Handle());
-            return;
-        }
-    }
-    Surface& null_surface = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID);
-    const Sampler& null_sampler = res_cache.GetSampler(VideoCore::NULL_SURFACE_ID);
-    update_queue.AddImageSampler(utility_set, 1, 0, null_surface.ImageView(),
-                                 null_sampler.Handle());
 }
 
 void RasterizerVulkan::BindShadowCube(const Pica::TexturingRegs::FullTextureConfig& texture,
@@ -1166,14 +1085,6 @@ void RasterizerVulkan::UploadUniforms(bool accelerate_draw) {
 
 void RasterizerVulkan::SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) {
     lawn_pass.Set(std::move(lawn));
-}
-
-void RasterizerVulkan::SetVinePlayer(const VideoCore::VinePlayer& player) {
-    vine_pass.SetPlayer(player);
-}
-
-void RasterizerVulkan::SetVines(std::shared_ptr<const VideoCore::VineScene> vines) {
-    vine_pass.Set(std::move(vines));
 }
 
 void RasterizerVulkan::SetIvy(std::shared_ptr<const VideoCore::LawnScene> ivy) {

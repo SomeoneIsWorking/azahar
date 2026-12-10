@@ -7,7 +7,6 @@
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/renderer_vulkan/vk_descriptor_update_queue.h"
 #include "video_core/renderer_vulkan/vk_lawn_pass.h"
-#include "video_core/renderer_vulkan/vk_vine_pass.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/renderer_vulkan/vk_render_manager.h"
 #include "video_core/renderer_vulkan/vk_stream_buffer.h"
@@ -75,8 +74,6 @@ public:
     /// Switches the disk resources to the specified title
     void SwitchDiskResources(u64 title_id) override;
     void SetLawn(std::shared_ptr<const VideoCore::LawnScene> lawn) override;
-    void SetVines(std::shared_ptr<const VideoCore::VineScene> vines) override;
-    void SetVinePlayer(const VideoCore::VinePlayer& player) override;
     void SetIvy(std::shared_ptr<const VideoCore::LawnScene> ivy) override;
 
 private:
@@ -93,11 +90,7 @@ private:
     /// Syncs all utility textures in the fragment shader.
     void SyncUtilityTextures(const Framebuffer* framebuffer);
 
-    /// Draws the relief vines' shadow after their cells (the marker's draw again, blended).
-    void RecordVineShadow(u32 index_count, s32 vertex_offset, bool wait_built);
 
-    /// Binds the card texture's normal map for a vine draw's shading.
-    void BindVineNormals(vk::DescriptorSet utility_set);
 
     /// Binds the PICA shadow cube required for shadow mapping
     void BindShadowCube(const Pica::TexturingRegs::FullTextureConfig& texture,
@@ -147,7 +140,6 @@ private:
     RasterizerCache res_cache;
     LawnPass lawn_pass;
     LawnPass ivy_pass;
-    VinePass vine_pass;
     struct InBetween {
         std::optional<Surface> image;
         PAddr shown_at = 0;

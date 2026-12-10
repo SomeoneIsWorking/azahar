@@ -102,10 +102,6 @@ struct PicaVSConfigState {
     u8 lighting_disable;
     // The input register of a lawn draw's position plus one, 0 for a draw of one instance.
     u8 lawn;
-    // The input registers of a vine draw's position and normal plus one, 0 for a draw of one
-    // instance (video_core/vines.h).
-    u8 vine;
-    u8 vine_normal;
     u64 program_hash;
     u64 swizzle_hash;
     u32 main_offset;
@@ -137,7 +133,6 @@ struct PicaVSConfigState {
 
                                    // fields
                                    FIELD_HASH(lighting_disable), FIELD_HASH(lawn),
-                                   FIELD_HASH(vine), FIELD_HASH(vine_normal),
                                    FIELD_HASH(program_hash), FIELD_HASH(swizzle_hash),
                                    FIELD_HASH(main_offset), FIELD_HASH(num_outputs),
                                    FIELD_HASH(output_map), FIELD_HASH(used_input_vertex_attributes),

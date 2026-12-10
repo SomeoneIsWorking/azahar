@@ -375,15 +375,9 @@ struct ProcTexConfig {
 };
 static_assert(std::has_unique_object_representations_v<ProcTexConfig>);
 
-inline constexpr u32 VINE_RELIEF = 1;
-inline constexpr u32 VINE_SHADOW = 2;
-
 union UserConfig {
     u32 raw{};
     BitField<0, 1, u32> use_custom_normal;
-    // A relief vine draw (VideoCore::VineStyle::Relief): VINE_RELIEF the card's colour shaded
-    // from its texture's normal map, VINE_SHADOW its shadow multiplied onto the wall; 0 none.
-    BitField<1, 2, u32> vine;
 
     // Whether a FSConfig + UserConfig combination can be
     // cached to disk. Right now, this is true if the

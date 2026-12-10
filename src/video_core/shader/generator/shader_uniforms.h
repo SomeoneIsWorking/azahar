@@ -75,11 +75,8 @@ struct VSUniformData {
     // The lawn draw's tick count in x, and the points it bends away from (VideoCore::LawnView).
     alignas(16) Common::Vec4f lawn_clock;
     std::array<Common::Vec4f, 16> lawn_trail;
-    // The relief vines' player: where the player stands (xyz), 1 in w while there is one
-    // (VideoCore::VinePlayer).
-    Common::Vec4f vine_player;
 };
-static_assert(sizeof(VSUniformData) == 320,
+static_assert(sizeof(VSUniformData) == 304,
               "The size of the VSUniformData does not match the structure in the shader");
 static_assert(sizeof(VSUniformData) < 16384,
               "VSUniformData structure must be less than 16kb as per the OpenGL spec");

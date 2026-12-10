@@ -10,7 +10,6 @@
 #include "video_core/shader/generator/glsl_shader_decompiler.h"
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
-#include "video_core/vines.h"
 
 using VSOutputAttributes = Pica::RasterizerRegs::VSOutputAttributes;
 
@@ -39,7 +38,6 @@ layout (binding = 1, std140) uniform vs_data {
     vec4 clip_coef;
     vec4 lawn_clock;
     vec4 lawn_trail[16];
-    vec4 vine_player;
 };
 
 const vec2 EPSILON_Z = vec2(0.000001f, -1.00001f);
@@ -202,223 +200,6 @@ vec3 LawnPlace(vec3 blade) {
 }
 )";
 
-// A relief vine draw's two cells (VideoCore::VineStyle::Relief) and the marker's vertex placed on one. A relief
-// vertex has x and y 0 or 1, the cell's corner, and z 0 (the first cell) or 2 (the second): the
-// card's point there raised its corner's height off the card. A shadow vertex has z 1 or 3: the
-// same corner on the wall behind the card, moved away from the key light by how far the vines
-// stand off that wall. The card's own fragment shader draws the cell (the texture at the cell's
-// coordinates, the card's colour) and shades it from the texture's normal map (FragmentModule's
-// vine); what it is handed goes out in the interface's own variables.
-constexpr std::string_view ReliefPrologue = R"(
-layout(location = 16) in vec4 vine_first_corner;
-layout(location = 17) in vec4 vine_first_across;
-layout(location = 18) in vec4 vine_first_down;
-layout(location = 19) in vec4 vine_first_bits;
-layout(location = 20) in vec4 vine_second_corner;
-layout(location = 21) in vec4 vine_second_across;
-layout(location = 22) in vec4 vine_second_down;
-layout(location = 23) in vec4 vine_second_bits;
-
-// Heights are packed 12 bits each up to this many world units (tools/z3dmods/vine_walls.py).
-const float VINE_HEIGHT_RANGE = 16.0;
-// The relief lies down round the player (vine_player), so a climbing player's limbs stay in front
-// of it: flat within VINE_CLEAR_NEAR world units of the axis up the player's body, VINE_BODY high,
-// whole beyond VINE_CLEAR_FAR.
-const float VINE_BODY = 50.0;
-const float VINE_CLEAR_NEAR = 12.0;
-const float VINE_CLEAR_FAR = 26.0;
-// How far off the card the shadow is cast from, about the vines' middle height.
-const float VINE_SHADOW_STAND = 5.0;
-const float VINE_SHADOW_LIFT = 0.3;
-
-vec3 vine_normal;
-vec2 vine_uv;
-float vine_shadow;
-vec3 vine_out;
-vec3 vine_columns;
-vec3 vine_rows;
-vec3 vine_color;
-
-uint VineBits(float word) {
-    return floatBitsToUint(word) & 0xFFFFFFu;
-}
-
-vec3 VinePlace(vec3 marker) {
-    bool second = marker.z > 1.5;
-    vec4 corner = second ? vine_second_corner : vine_first_corner;
-    vec4 across = second ? vine_second_across : vine_first_across;
-    vec4 down = second ? vine_second_down : vine_first_down;
-    vec4 bits = second ? vine_second_bits : vine_first_bits;
-    float lift = marker.z - (second ? 2.0 : 0.0);
-    float step = bits.w;
-    vine_out = normalize(cross(across.xyz, down.xyz)) * (step < 0.0 ? -1.0 : 1.0);
-    vine_columns = normalize(across.xyz);
-    vine_rows = normalize(down.xyz);
-    uint rgb = VineBits(bits.z);
-    vine_color = vec3(float(rgb & 255u), float((rgb >> 8) & 255u), float((rgb >> 16) & 255u)) / 255.0;
-    uint first = VineBits(bits.x);
-    uint last = VineBits(bits.y);
-    vec4 heights = vec4(float(first & 4095u), float(first >> 12), float(last & 4095u), float(last >> 12)) /
-                   4095.0 * VINE_HEIGHT_RANGE;
-    vec3 base = corner.xyz + across.xyz * marker.x + down.xyz * marker.y;
-    if (vine_player.w > 0.5) {
-        vec3 foot = vine_player.xyz;
-        vec3 nearest = vec3(foot.x, clamp(base.y, foot.y, foot.y + VINE_BODY), foot.z);
-        heights *= smoothstep(VINE_CLEAR_NEAR, VINE_CLEAR_FAR, distance(base, nearest));
-    }
-    vine_uv = vec2(across.w + marker.x * abs(step), down.w - marker.y * abs(step));
-    vine_normal = vine_out;
-    if (lift > 0.5) {
-        // The key light (FragmentModule's vine) casts the cell onto the wall.
-        vec3 up = vec3(0.0, 1.0, 0.0) - vine_out * vine_out.y;
-        up = length(up) > 0.001 ? normalize(up) : -vine_rows;
-        vec3 light = normalize(vine_out * 0.7 + up * 0.6 + cross(up, vine_out) * 0.4);
-        // Every cell slides as far, as if it stood VINE_SHADOW_STAND off the card, so the cells'
-        // shadows tile as the cells do, none over another.
-        float stand = VINE_SHADOW_STAND + corner.w;
-        vec3 slide = (light - vine_out * dot(light, vine_out)) / max(dot(light, vine_out), 0.3);
-        vine_shadow = 1.0;
-        // A little off the wall, so the wall does not fight it for depth.
-        return base - vine_out * max(corner.w - VINE_SHADOW_LIFT, 0.0) - slide * stand;
-    }
-    vine_shadow = 0.0;
-    int index = int(marker.x + 0.5) + 2 * int(marker.y + 0.5);
-    return base + vine_out * heights[index];
-}
-)";
-
-// A tube vine draw's segment (VideoCore::VineStyle::Tubes) and the marker's vertex placed on it. A tube
-// vertex's x and y go round the vine (cos and sin) and its z runs from the segment's start (0) to
-// its end (1); each end carries its own frame, so the rings of neighbouring segments meet. A shadow
-// vertex has z 2 to 3 and x -1 or 1: the strip the vine shades on its wall, across the vine and
-// moved away from the light. What the vine shader (GenerateTubeFragmentShader) is handed goes out
-// in the interface's own variables.
-constexpr std::string_view TubePrologue = R"(
-layout(location = 16) in vec4 vine_start;
-layout(location = 17) in vec4 vine_start_along;
-layout(location = 18) in vec4 vine_start_out;
-layout(location = 19) in vec4 vine_start_bark;
-layout(location = 20) in vec4 vine_end;
-layout(location = 21) in vec4 vine_end_along;
-layout(location = 22) in vec4 vine_end_out;
-layout(location = 23) in vec4 vine_end_bark;
-
-vec3 vine_normal;
-vec2 vine_ring;
-vec2 vine_length;
-vec2 vine_light;
-vec4 vine_bark;
-float vine_shadow;
-
-vec3 VinePlace(vec3 ring) {
-    bool shadow = ring.z > 1.5;
-    float t = shadow ? ring.z - 2.0 : ring.z;
-    vec3 centre = mix(vine_start.xyz, vine_end.xyz, t);
-    float radius = mix(vine_start.w, vine_end.w, t);
-    vec3 along = normalize(mix(vine_start_along.xyz, vine_end_along.xyz, t));
-    vec3 away = normalize(mix(vine_start_out.xyz, vine_end_out.xyz, t));
-    vec3 side = away - along * dot(away, along);
-    side = length(side) > 0.001 ? normalize(side) : normalize(cross(along, vec3(0.0, 1.0, 0.0)));
-    vec3 other = cross(along, side);
-    // The key light comes from above, a little to one side and off the wall.
-    vec3 up = vec3(0.0, 1.0, 0.0) - away * away.y;
-    up = length(up) > 0.001 ? normalize(up) : other;
-    vec3 right = cross(up, away);
-    vec3 light = normalize(away * 0.7 + up * 0.6 + right * 0.4);
-    vine_light = vec2(dot(light, side), dot(light, other));
-    vine_bark = mix(vine_start_bark, vine_end_bark, t);
-    vine_length = vec2(mix(vine_start_out.w, vine_end_out.w, t), 0.0);
-    if (shadow) {
-        vine_shadow = 1.0;
-        vine_ring = vec2(0.0, ring.x);
-        vine_normal = away / mix(vine_start_along.w, vine_end_along.w, t);
-        vec3 down = light - away * dot(light, away);
-        float off = mix(vine_start_bark.w, vine_end_bark.w, t);
-        vec3 wall = centre - away * radius * (off - 0.08) - down * radius * (0.6 + 0.3 * off);
-        return wall + normalize(cross(away, along)) * ring.x * radius * 1.7;
-    }
-    vine_shadow = 0.0;
-    vine_ring = ring.xy;
-    vec3 normal = ring.x * side + ring.y * other;
-    vine_normal = normal / mix(vine_start_along.w, vine_end_along.w, t);
-    return centre + normal * radius;
-}
-)";
-
-std::string GenerateTubeFragmentShader() {
-    std::string out = "#extension GL_ARB_separate_shader_objects : enable\n";
-    const auto input = [&](std::string_view var, int location) {
-        out += fmt::format("layout (location = {}) in {};\n", location, var);
-    };
-    input("vec4 primary_color", ATTRIBUTE_COLOR);
-    input("vec2 texcoord0", ATTRIBUTE_TEXCOORD0);
-    input("vec2 texcoord1", ATTRIBUTE_TEXCOORD1);
-    input("vec2 texcoord2", ATTRIBUTE_TEXCOORD2);
-    input("float texcoord0_w", ATTRIBUTE_TEXCOORD0_W);
-    input("vec4 normquat", ATTRIBUTE_NORMQUAT);
-    input("vec3 view", ATTRIBUTE_VIEW);
-    out += R"(
-layout (location = 0) out vec4 color;
-
-// texcoord0: where round the vine (x off the wall, y across it); texcoord1.x: how far along the
-// vine, in world units; texcoord2: the key light round the vine; texcoord0_w: 1 on the shadow strip;
-// normquat: the bark's colour (rgb).
-
-// The shadow on the wall, as a share of the bark's colour.
-const float SHADOW = 0.12;
-
-float Hash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
-
-float Noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(Hash(i), Hash(i + vec2(1.0, 0.0)), f.x),
-               mix(Hash(i + vec2(0.0, 1.0)), Hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-
-const float BAYER[16] = float[](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
-                                3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
-
-void main() {
-    if (texcoord0_w > 0.5) {
-        // The shadow on the wall, darkest under the vine and fading to its edges.
-        float fade = 1.0 - smoothstep(0.15, 1.0, abs(texcoord0.y));
-        ivec2 cell = ivec2(gl_FragCoord.xy) & 3;
-        if (fade * 0.85 <= (BAYER[cell.y * 4 + cell.x] + 0.5) / 16.0) {
-            discard;
-        }
-        color = vec4(normquat.rgb * SHADOW, 1.0);
-        return;
-    }
-    vec2 n = normalize(texcoord0);
-    vec2 light = normalize(texcoord2);
-    float lambert = max(dot(n, light), 0.0);
-    // Bark grain: streaks running along the vine, broken now and then.
-    float around = atan(n.y, n.x);
-    float along = texcoord1.x;
-    float grain = 0.5 * Noise(vec2(around * 6.0, along * 0.03)) +
-                  0.3 * Noise(vec2(around * 14.0, along * 0.08)) +
-                  0.2 * Noise(vec2(around * 30.0, along * 0.25));
-    vec3 bark = normquat.rgb * (0.55 + 0.9 * grain);
-    // Knots: small dark spots here and there on the vine, a lighter lip round them.
-    float knot = Noise(vec2(along * 0.12, around * 2.5 + 10.0));
-    bark *= 1.0 - 0.35 * smoothstep(0.72, 0.95, knot) + 0.1 * smoothstep(0.6, 0.72, knot);
-    // The side against the wall is in the wall's shadow; the rim where it meets the wall darkest.
-    float contact = smoothstep(-0.95, 0.15, n.x);
-    float shade = 0.18 + 0.95 * lambert;
-    vec3 lit = bark * shade * mix(0.35, 1.0, contact);
-    // A soft highlight along the vine where the light glances towards the eye (off the wall).
-    vec2 halfway = normalize(light + vec2(1.0, 0.0));
-    lit += vec3(1.0, 0.9, 0.7) * 0.22 * pow(max(dot(n, halfway), 0.0), 18.0) * (0.6 + 0.4 * grain);
-    color = vec4(lit, 1.0);
-}
-)";
-    return out;
-}
-
 // An ivy draw's instance (VideoCore::IvyInstance) and the marker vertex placed by it, in world
 // units: the marker's leaf (z 0: x across from -0.5 to 0.5, y from stalk 0 to tip 1) at the stem
 // step's end, or the step itself (z 1 or 2: two crossed strips, x across, y along). The leaf cups
@@ -551,15 +332,6 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     if (lawn_position != 0) {
         out += ivy ? IvyPrologue : LawnPrologue;
     }
-    // A vine draw's register holds its style above the position's input register plus one
-    // (VINE_STYLE_SHIFT, video_core/vines.h).
-    const u32 vine_position = config.state.vine & VideoCore::VINE_REGISTER_MASK;
-    const u32 vine_style = config.state.vine >> VideoCore::VINE_STYLE_SHIFT;
-    const bool tubes = vine_style == static_cast<u32>(VideoCore::VineStyle::Tubes);
-    const u32 vine_normal = config.state.vine_normal;
-    if (vine_position != 0) {
-        out += tubes ? TubePrologue : ReliefPrologue;
-    }
 
     if (extra.use_geometry_shader) {
         // output attributes declaration
@@ -636,25 +408,6 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
 
         out += "    texcoord2 = vec2(" + semantic(VSOutputAttributes::TEXCOORD2_U) + ", " +
                semantic(VSOutputAttributes::TEXCOORD2_V) + ");\n\n";
-        if (config.state.vine != 0 && tubes) {
-            // A tube vine draw hands the bark shader its own values instead (TubePrologue).
-            out += "    texcoord0 = vine_ring;\n";
-            out += "    texcoord1 = vine_length;\n";
-            out += "    texcoord2 = vine_light;\n";
-            out += "    texcoord0_w = vine_shadow;\n";
-            out += "    normquat = vine_bark;\n";
-        } else if (config.state.vine != 0) {
-            // A vine draw hands the card's fragment shader the cell's texture coordinates and
-            // the card's colour, scaled as the marker's grey came out of the game's shader, and
-            // the shading its own values (ReliefPrologue, FragmentModule's vine).
-            out += "    texcoord0 = vine_uv;\n";
-            out += "    primary_color = min(abs(vtx_color) * vec4(vine_color / 0.5, 1.0), "
-                   "vec4(1.0));\n";
-            out += "    normquat = vec4(vine_out, vine_shadow);\n";
-            out += "    view = vine_columns;\n";
-            out += "    texcoord1 = vine_rows.xy;\n";
-            out += "    texcoord2 = vec2(vine_rows.z, 0.0);\n";
-        }
         out += "}\n";
     }
 
@@ -672,16 +425,6 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     if (lawn_position != 0 && used_regs[lawn_position - 1]) {
         out += fmt::format("vs_in_reg{0}.xyz = {1}(vs_in_reg{0}.xyz);\n", lawn_position - 1,
                            ivy ? "IvyPlace" : "LawnPlace");
-    }
-    if (vine_position != 0 && used_regs[vine_position - 1]) {
-        out += fmt::format("vs_in_reg{0}.xyz = VinePlace(vs_in_reg{0}.xyz);\n", vine_position - 1);
-        if (vine_normal != 0 && used_regs[vine_normal - 1]) {
-            // The marker's own normal, as the game loads it, has the length that undoes the
-            // scale the game's shader multiplies normals by.
-            out += tubes ? fmt::format("vs_in_reg{0}.xyz = vine_normal;\n", vine_normal - 1)
-                         : fmt::format("vs_in_reg{0}.xyz = vine_normal * length(vs_in_reg{0}.xyz);\n",
-                                       vine_normal - 1);
-        }
     }
     for (u32 i = 0; i < config.state.num_outputs; ++i) {
         out += fmt::format("    vs_out_attr{} = vec4(0.0, 0.0, 0.0, 1.0);\n", i);

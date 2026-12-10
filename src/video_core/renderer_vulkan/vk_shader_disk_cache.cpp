@@ -85,8 +85,6 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVer
 
     // Transfer vertex attributes to the VS config
     config.state.lawn = layout.lawn;
-    config.state.vine = layout.vine;
-    config.state.vine_normal = layout.vine_normal;
     config.state.used_input_vertex_attributes = layout.attribute_count;
     for (u32 i = 0; i < layout.attribute_count; i++) {
         auto& dst = config.state.input_vertex_attributes[i];
@@ -153,9 +151,7 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
     const Pica::RegsInternal& regs, const Pica::Shader::UserConfig& user) {
 
     const FSConfig fs_config{regs};
-    // A user config (a vine draw's) makes a shader of its own for the same registers.
-    const auto fs_config_hash =
-        fs_config.Hash() ^ (u64{user.raw} * 0x9E3779B97F4A7C15ULL);
+    const auto fs_config_hash = fs_config.Hash();
     const auto [it, new_shader] = fragment_shaders.try_emplace(fs_config_hash, parent.instance);
     auto& shader = it->second;
 
@@ -165,8 +161,7 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
         parent.shader_workers.QueueWork([fs_config, user, this, &shader, fs_config_hash]() {
             std::vector<u32> spirv;
             const bool use_spirv = parent.profile.vk_use_spirv_generator;
-            // The SPIR-V generator knows no user config.
-            if (use_spirv && user.IsCacheable() && !fs_config.UsesSpirvIncompatibleConfig()) {
+            if (use_spirv && !fs_config.UsesSpirvIncompatibleConfig()) {
                 spirv = SPIRV::GenerateFragmentShader(fs_config, parent.profile);
                 shader.module = CompileSPV(spirv, parent.instance.GetDevice());
             } else {
