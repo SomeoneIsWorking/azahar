@@ -168,7 +168,7 @@ bool Exists(const std::string& filename) {
     int result = _wstat64(Common::UTF8ToUTF16W(copy).c_str(), &file_info);
 #elif defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
     int result;
-    if (AndroidUtils::CanUseRawFS()) {
+    if (AndroidUtils::IsOnRawFS(filename)) {
         struct stat file_info;
         result = stat(AndroidUtils::TranslateFilePath(copy).c_str(), &file_info);
     } else {
@@ -197,7 +197,7 @@ bool IsDirectory(const std::string& filename) {
 #elif defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
     struct stat file_info;
     int result;
-    if (AndroidUtils::CanUseRawFS()) {
+    if (AndroidUtils::IsOnRawFS(filename)) {
         result = stat(AndroidUtils::TranslateFilePath(copy).c_str(), &file_info);
     } else {
         return AndroidUtils::IsDirectory(filename);
@@ -526,7 +526,7 @@ u64 GetSize(const std::string& filename) {
     struct _stat64 buf;
     if (_wstat64(Common::UTF8ToUTF16W(filename).c_str(), &buf) == 0)
 #elif defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
-    if (AndroidUtils::CanUseRawFS()) {
+    if (AndroidUtils::IsOnRawFS(filename)) {
         if (stat(AndroidUtils::TranslateFilePath(filename).c_str(), &buf) == 0) {
             return buf.st_size;
         }
@@ -1360,7 +1360,7 @@ bool IOFile::Open() {
     m_good = m_file != nullptr;
 
 #elif defined(ANDROID) && !defined(HAVE_LIBRETRO_VFS)
-    if (AndroidUtils::CanUseRawFS()) {
+    if (AndroidUtils::IsOnRawFS(filename)) {
         m_file = FOPEN(AndroidUtils::TranslateFilePath(filename).c_str(), openmode.c_str());
     } else {
         // Check whether filepath is startsWith content
@@ -1616,7 +1616,7 @@ int IOFile::GetFd() const {
     return fileno(filestream_get_vfs_handle(m_file)->fp);
 #else
 #ifdef ANDROID
-    if (!AndroidUtils::CanUseRawFS()) {
+    if (!AndroidUtils::IsOnRawFS(filename)) {
         return m_fd;
     }
 #endif // ANDROID

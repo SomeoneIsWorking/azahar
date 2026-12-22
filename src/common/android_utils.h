@@ -59,6 +59,9 @@ ANDROID_JNI_FUNCTIONS(FS)
 #undef FS
 #undef FR
 bool CanUseRawFS();
+// Whether the system opens this path itself. A host without a user directory of its own keeps its
+// files on native paths, and may still name a document ("content://...") for its class to open.
+bool IsOnRawFS(const std::string& filepath);
 bool MoveAndRenameFile(const std::string& src_full_path, const std::string& dest_full_path);
 std::string TranslateFilePath(const std::string& filepath);
 // Reference:
@@ -86,6 +89,7 @@ inline AndroidOpenMode operator|(AndroidOpenMode a, int b) {
 
 AndroidOpenMode ParseOpenmode(const std::string_view openmode);
 
+// `clazz` is a global reference. A method it lacks is one this host does not offer.
 void InitJNI(JNIEnv* env, jclass clazz);
 
 void CleanupJNI();

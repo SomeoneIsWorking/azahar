@@ -65,7 +65,10 @@ void InitJNI(JNIEnv* env, jclass clazz) {
 #define FS(FunctionName, ReturnValue, Parameters, JMethodID, JMethodName, Signature)               \
     F(JMethodID, JMethodName, Signature)
 #define F(JMethodID, JMethodName, Signature)                                                       \
-    JMethodID = env->GetStaticMethodID(native_library, JMethodName, Signature);
+    JMethodID = env->GetStaticMethodID(native_library, JMethodName, Signature);                    \
+    if (JMethodID == nullptr) {                                                                    \
+        env->ExceptionClear();                                                                     \
+    }
     ANDROID_SINGLE_PATH_DETERMINE_FUNCTIONS(FR)
     ANDROID_JNI_FUNCTIONS(FS)
 #undef F
@@ -199,10 +202,10 @@ std::string GetBuildFlavor() {
     return env->GetStringUTFChars(jflavor, nullptr);
 }
 
-// A frontend that never calls InitJNI (one linking the installed core, core_package/) hands the
-// core native paths, as on every other system.
+// A frontend whose class names no user directory, or that never calls InitJNI (one linking the
+// installed core, core_package/), hands the core native paths, as on every other system.
 static bool UsesNativePaths() {
-    return g_jvm == nullptr;
+    return get_user_directory == nullptr;
 }
 
 bool IsPortraitMode() {
@@ -351,8 +354,11 @@ std::string TranslateFilePath(const std::string& filepath) {
 }
 
 bool CanUseRawFS() {
-    return UsesNativePaths() ||
-           AndroidUtils::GetBuildFlavor() != AndroidBuildFlavors::GOOGLEPLAY;
+    return UsesNativePaths() || AndroidUtils::GetBuildFlavor() != AndroidBuildFlavors::GOOGLEPLAY;
+}
+
+bool IsOnRawFS(const std::string& filepath) {
+    return UsesNativePaths() ? !filepath.starts_with("content://") : CanUseRawFS();
 }
 
 #define FR(FunctionName, ReturnValue, JMethodID, Caller, JMethodName, Signature)                   \
