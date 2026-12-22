@@ -556,16 +556,16 @@ private:
     ResultStatus status = ResultStatus::Success;
     std::string status_details = "";
     /// Saved variables for reset
-    Frontend::EmuWindow* m_emu_window;
-    Frontend::EmuWindow* m_secondary_window;
+    Frontend::EmuWindow* m_emu_window = nullptr;
+    Frontend::EmuWindow* m_secondary_window = nullptr;
     std::string m_filepath;
     std::string m_chainloadpath;
     std::optional<u8> m_mem_mode;
-    u64 title_id;
+    u64 title_id = 0;
 
     std::mutex signal_mutex;
-    Signal current_signal;
-    u32 signal_param;
+    Signal current_signal = Signal::None;
+    u32 signal_param = 0;
 
     std::function<bool()> mic_permission_func;
     bool mic_permission_granted = false;
@@ -583,7 +583,7 @@ private:
     Common::Vec3<u8> info_led_color;
     std::function<void()> info_led_color_changed;
 
-    bool debug_next_process;
+    bool debug_next_process = false;
     int override_gdb_port = -1;
 
     std::thread::id core_loop_thread_id{};

@@ -60,7 +60,7 @@ private:
 
 private:
     Core::System& system;
-    Core::TimingEventType* event;
+    Core::TimingEventType* event = nullptr;
     std::optional<u64> loaded_title_id;
     u32 process_id = 0xFFFFFFFF;
     std::vector<std::shared_ptr<CheatBase>> cheats_list;
