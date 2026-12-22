@@ -138,6 +138,8 @@ if (ANDROID AND NOT ENABLE_LIBRETRO)
     android_utils.cpp
     android_utils.h
   )
+  # The logcat backend.
+  target_link_libraries(citra_common PRIVATE log)
 endif()
 
 if (MSVC)

@@ -15,9 +15,26 @@ MICROPROFILE_DEFINE(Vulkan_Present, "Vulkan", "Swapchain Present", MP_RGB(66, 18
 
 namespace Vulkan {
 
+namespace {
+
+// What a swapchain with no surface yet has: the format every Android window takes, and triple
+// buffering.
+constexpr vk::SurfaceFormatKHR UNMADE_FORMAT{vk::Format::eR8G8B8A8Unorm,
+                                             vk::ColorSpaceKHR::eSrgbNonlinear};
+constexpr u32 UNMADE_IMAGE_COUNT = 3;
+
+} // Anonymous namespace
+
 Swapchain::Swapchain(const Instance& instance_, u32 width, u32 height, vk::SurfaceKHR surface_,
                      bool low_refresh_rate)
     : instance{instance_}, surface{surface_} {
+    if (!surface) {
+        this->width = width;
+        this->height = height;
+        surface_format = UNMADE_FORMAT;
+        image_count = UNMADE_IMAGE_COUNT;
+        return;
+    }
     FindPresentFormat();
     SetPresentMode();
     if (Settings::values.present_to_window) {
@@ -32,7 +49,6 @@ Swapchain::Swapchain(const Instance& instance_, u32 width, u32 height, vk::Surfa
 
 Swapchain::~Swapchain() {
     Destroy();
-    instance.GetInstance().destroySurfaceKHR(surface);
 }
 
 void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool low_refresh_rate_) {
@@ -41,6 +57,7 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
     surface = surface_;
     low_refresh_rate = low_refresh_rate_;
     needs_recreation = false;
+    surface_lost = false;
 
     Destroy();
 
@@ -86,6 +103,7 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
         swapchain = instance.GetDevice().createSwapchainKHR(swapchain_info);
     } catch (vk::SurfaceLostKHRError&) {
         LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
+        surface_lost = true;
         needs_recreation = true;
         return;
     } catch (vk::SystemError& err) {
@@ -98,7 +116,7 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
 }
 
 bool Swapchain::AcquireNextImage() {
-    if (needs_recreation) {
+    if (needs_recreation || !swapchain) {
         return false;
     }
 
@@ -111,8 +129,10 @@ bool Swapchain::AcquireNextImage() {
     switch (result) {
     case vk::Result::eSuccess:
         break;
-    case vk::Result::eSuboptimalKHR:
     case vk::Result::eErrorSurfaceLostKHR:
+        surface_lost = true;
+        [[fallthrough]];
+    case vk::Result::eSuboptimalKHR:
     case vk::Result::eErrorOutOfDateKHR:
         needs_recreation = true;
         break;
@@ -141,6 +161,7 @@ void Swapchain::Present() {
         needs_recreation = true;
         return;
     } catch (vk::SurfaceLostKHRError&) {
+        surface_lost = true;
         needs_recreation = true;
         return;
     } catch (const vk::SystemError& err) {
@@ -183,6 +204,7 @@ void Swapchain::SetPresentMode() {
         modes = instance.GetPhysicalDevice().getSurfacePresentModesKHR(surface);
     } catch (vk::SurfaceLostKHRError&) {
         LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
+        surface_lost = true;
         needs_recreation = true;
         return;
     }
@@ -234,6 +256,7 @@ void Swapchain::SetSurfaceProperties() {
         capabilities = instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface);
     } catch (vk::SurfaceLostKHRError&) {
         LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
+        surface_lost = true;
         needs_recreation = true;
         return;
     }

@@ -21,6 +21,14 @@ namespace Vulkan {
 
 namespace {
 
+// Whether a surface keeps every other producer off its native window, so that one is held only while
+// this presents, and whether a lost surface means the window is gone.
+#ifdef ANDROID
+constexpr bool WINDOW_TAKES_ONE_PRODUCER = true;
+#else
+constexpr bool WINDOW_TAKES_ONE_PRODUCER = false;
+#endif
+
 bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format format) {
     const vk::FormatProperties props{physical_device.getFormatProperties(format)};
     return static_cast<bool>(props.optimalTilingFeatures & vk::FormatFeatureFlagBits::eBlitDst);
@@ -101,7 +109,9 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
                              Scheduler& scheduler_, bool low_refresh_rate_)
     : emu_window{emu_window_}, instance{instance_}, scheduler{scheduler_},
       low_refresh_rate{low_refresh_rate_},
-      surface{CreateSurface(instance.GetInstance(), emu_window)}, next_surface{surface},
+      surface{Settings::values.present_to_window || !WINDOW_TAKES_ONE_PRODUCER
+                  ? CreateSurface(instance.GetInstance(), emu_window)
+                  : vk::SurfaceKHR{}},
       swapchain{instance, emu_window.GetFramebufferLayout().width,
                 emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_},
       graphics_queue{instance.GetGraphicsQueue()}, present_renderpass{CreateRenderpass()},
@@ -109,7 +119,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
       blit_supported{
           CanBlitToSwapchain(instance.GetPhysicalDevice(), swapchain.GetSurfaceFormat().format)},
       use_present_thread{Settings::values.async_presentation.GetValue()},
-      last_render_surface{emu_window.GetWindowInfo().render_surface} {
+      surface_window{emu_window.GetWindowInfo().render_surface} {
 
     const u32 num_images = swapchain.GetImageCount();
     const vk::Device device = instance.GetDevice();
@@ -154,14 +164,12 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
 
 PresentWindow::~PresentWindow() {
     scheduler.Finish();
-    const vk::Device device = instance.GetDevice();
-    // If the window is destroyed before the next_surface is
-    // consumed, make sure to destroy it here to prevent a
-    // resource leak.
-    if (next_surface && next_surface != surface) {
-        instance.GetInstance().destroySurfaceKHR(next_surface);
-        next_surface = vk::SurfaceKHR{};
+    if (use_present_thread) {
+        WaitPresent();
+        present_thread.request_stop();
+        present_thread.join();
     }
+    const vk::Device device = instance.GetDevice();
     device.destroyCommandPool(command_pool);
     device.destroyRenderPass(present_renderpass);
     for (auto& frame : swap_chain) {
@@ -171,6 +179,7 @@ PresentWindow::~PresentWindow() {
         device.destroyFence(frame.present_done);
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
     }
+    DestroySurface();
 }
 
 void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
@@ -345,67 +354,96 @@ void PresentWindow::PresentThread(std::stop_token token) {
 }
 
 void PresentWindow::ReleaseSwapchain() {
+    // The last frame is handed over by the scheduler's worker.
+    scheduler.WaitWorker();
     WaitPresent();
     std::scoped_lock swapchain_lock{swapchain_mutex};
+    if (WINDOW_TAKES_ONE_PRODUCER) {
+        DestroySurface();
+        return;
+    }
     std::scoped_lock submit_lock{scheduler.submit_mutex};
     graphics_queue.waitIdle();
     swapchain.Destroy();
 }
 
 void PresentWindow::NotifySurfaceChanged() {
-#ifdef ANDROID
-    std::scoped_lock lock{recreate_surface_mutex};
-
-    // surfaceChanged() may notify us that a surface has changed
-    // for the same surface multiple times. If that is the case
-    // skip creating the surface again as that would cause a
-    // vulkan ErrorNativeWindowInUseKHR.
-    void* const render_surface = emu_window.GetWindowInfo().render_surface;
-    if (render_surface == last_render_surface) {
-        return;
+    std::scoped_lock lock{swapchain_mutex};
+    if (WINDOW_TAKES_ONE_PRODUCER) {
+        DestroySurface();
     }
-    last_render_surface = render_surface;
+    lost_window = nullptr;
+}
 
-    // If an earlier notification produced a surface that CopyToSwapchain() has not consumed yet,
-    // release it rather than just overwritting its handle and causing a leak.
-    if (next_surface && next_surface != surface) {
-        instance.GetInstance().destroySurfaceKHR(next_surface);
-        next_surface = vk::SurfaceKHR{};
+void PresentWindow::DestroySurface() {
+    {
+        std::scoped_lock submit_lock{scheduler.submit_mutex};
+        graphics_queue.waitIdle();
     }
+    swapchain.Destroy();
+    if (surface) {
+        instance.GetInstance().destroySurfaceKHR(surface);
+        surface = vk::SurfaceKHR{};
+    }
+}
 
-    next_surface = CreateSurface(instance.GetInstance(), emu_window);
-    recreate_surface_cv.notify_one();
-#endif
+bool PresentWindow::MakeSwapchain(const Frame* frame) {
+    void* const window = emu_window.GetWindowInfo().render_surface;
+    if (surface && swapchain.IsSurfaceLost()) {
+        if (WINDOW_TAKES_ONE_PRODUCER) {
+            // The system took the window away.
+            lost_window = surface_window;
+        }
+        DestroySurface();
+    } else if (surface && window != surface_window) {
+        DestroySurface();
+    }
+    if (!surface) {
+        if (WINDOW_TAKES_ONE_PRODUCER && (window == nullptr || window == lost_window)) {
+            return false;
+        }
+        surface = CreateSurface(instance.GetInstance(), emu_window);
+        surface_window = window;
+        if (!surface) {
+            lost_window = window;
+            return false;
+        }
+    }
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    graphics_queue.waitIdle();
+    swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
+    return true;
+}
+
+void PresentWindow::DropFrame(Frame* frame) {
+    static constexpr vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eAllCommands;
+    const vk::SubmitInfo submit_info = {
+        .waitSemaphoreCount = 1,
+        .pWaitSemaphores = &frame->render_ready,
+        .pWaitDstStageMask = &wait_stage,
+    };
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    graphics_queue.submit(submit_info, frame->present_done);
 }
 
 void PresentWindow::CopyToSwapchain(Frame* frame) {
-    const auto recreate_swapchain = [&] {
-#ifdef ANDROID
-        {
-            std::unique_lock lock{recreate_surface_mutex};
-            recreate_surface_cv.wait(lock, [this]() { return surface != next_surface; });
-            surface = next_surface;
-        }
-#endif
-        std::scoped_lock submit_lock{scheduler.submit_mutex};
-        graphics_queue.waitIdle();
-        swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
-    };
-
-#ifndef ANDROID
     const bool use_vsync = Settings::values.use_vsync.GetValue();
     const bool size_changed =
         swapchain.GetWidth() != frame->width || swapchain.GetHeight() != frame->height;
     const bool vsync_changed = vsync_enabled != use_vsync;
+    const bool window_changed = emu_window.GetWindowInfo().render_surface != surface_window;
     const bool unmade = !swapchain.GetHandle();
-    if (vsync_changed || size_changed || unmade) [[unlikely]] {
+    bool made = true;
+    if (vsync_changed || size_changed || window_changed || unmade) [[unlikely]] {
         vsync_enabled = use_vsync;
-        recreate_swapchain();
+        made = MakeSwapchain(frame);
     }
-#endif
-
-    while (!swapchain.AcquireNextImage()) {
-        recreate_swapchain();
+    while (made && !swapchain.AcquireNextImage()) {
+        made = MakeSwapchain(frame);
+    }
+    if (!made) {
+        DropFrame(frame);
+        return;
     }
 
     const vk::Image swapchain_image = swapchain.Image();
@@ -509,7 +547,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         .pSignalSemaphores = &present_ready,
     };
 
-    std::scoped_lock submit_lock{scheduler.submit_mutex, recreate_surface_mutex};
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
 
     try {
         graphics_queue.submit(submit_info, frame->present_done);

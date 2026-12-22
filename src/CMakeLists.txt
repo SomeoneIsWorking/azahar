@@ -219,7 +219,9 @@ if (ENABLE_ROOM_STANDALONE)
     add_subdirectory(citra_room_standalone)
 endif()
 
-if (ANDROID AND NOT ENABLE_LIBRETRO)
+option(AZAHAR_CORE_PACKAGE "Install the core as a shared library and CMake package" OFF)
+
+if (ANDROID AND NOT ENABLE_LIBRETRO AND NOT AZAHAR_CORE_PACKAGE)
     add_subdirectory(android/app/src/main/jni)
     target_include_directories(citra-android PRIVATE android/app/src/main)
 endif()
@@ -228,7 +230,6 @@ if (ENABLE_WEB_SERVICE)
     add_subdirectory(web_service)
 endif()
 
-option(AZAHAR_CORE_PACKAGE "Install the core as a shared library and CMake package" OFF)
 if (AZAHAR_CORE_PACKAGE)
     add_subdirectory(core_package)
 endif()

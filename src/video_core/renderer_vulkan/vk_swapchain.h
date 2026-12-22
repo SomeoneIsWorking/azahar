@@ -16,6 +16,8 @@ class Scheduler;
 
 class Swapchain {
 public:
+    /// `surface` stays the caller's. Without one the swapchain has a format and an image count to
+    /// build frames by, and is made by the first Create().
     explicit Swapchain(const Instance& instance, u32 width, u32 height, vk::SurfaceKHR surface,
                        bool low_refresh_rate);
     ~Swapchain();
@@ -34,6 +36,11 @@ public:
 
     vk::SurfaceKHR GetSurface() const {
         return surface;
+    }
+
+    /// Whether the surface was lost: only another one can be presented to.
+    bool IsSurfaceLost() const {
+        return surface_lost;
     }
 
     vk::Image Image() const {
@@ -107,6 +114,7 @@ private:
     u32 image_index = 0;
     u32 frame_index = 0;
     bool needs_recreation = true;
+    bool surface_lost = false;
     bool low_refresh_rate;
 };
 

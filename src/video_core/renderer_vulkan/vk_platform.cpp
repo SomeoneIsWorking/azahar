@@ -190,10 +190,11 @@ vk::SurfaceKHR CreateSurface(vk::Instance instance, const Frontend::EmuWindow& e
 
         if ((res = instance.createAndroidSurfaceKHR(&android_ci, nullptr, &surface)) !=
             vk::Result::eSuccess) {
-            LOG_CRITICAL(Render_Vulkan, "Failed to initialize Android surface: {}",
-                         vk::to_string(res));
-            UNREACHABLE();
+            // Android takes a window away at any time: the caller waits for the next one.
+            LOG_ERROR(Render_Vulkan, "Failed to initialize Android surface: {}",
+                      vk::to_string(res));
         }
+        return surface;
     }
 #endif
 

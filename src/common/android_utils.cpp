@@ -199,12 +199,24 @@ std::string GetBuildFlavor() {
     return env->GetStringUTFChars(jflavor, nullptr);
 }
 
+// A frontend that never calls InitJNI (one linking the installed core, core_package/) hands the
+// core native paths, as on every other system.
+static bool UsesNativePaths() {
+    return g_jvm == nullptr;
+}
+
 bool IsPortraitMode() {
+    if (UsesNativePaths()) {
+        return false;
+    }
     auto env = GetEnvForThread();
     return (JNI_FALSE != env->CallStaticBooleanMethod(native_library, is_portrait_mode));
 }
 
 bool IsUsingAngleForOpenGL() {
+    if (UsesNativePaths()) {
+        return false;
+    }
     auto env = GetEnvForThread();
     return env->CallStaticBooleanMethod(native_library, is_using_angle_for_opengl);
 }
@@ -319,6 +331,9 @@ bool MoveAndRenameFile(const std::string& src_full_path, const std::string& dest
 }
 
 std::string TranslateFilePath(const std::string& filepath) {
+    if (UsesNativePaths()) {
+        return filepath;
+    }
     // "!" at front of path indicates an already-native path.
     // This is hacky, but I don't know how else we can do this without a lot of quite invasive
     // changes to how Android file IO works.
@@ -336,7 +351,8 @@ std::string TranslateFilePath(const std::string& filepath) {
 }
 
 bool CanUseRawFS() {
-    return AndroidUtils::GetBuildFlavor() != AndroidBuildFlavors::GOOGLEPLAY;
+    return UsesNativePaths() ||
+           AndroidUtils::GetBuildFlavor() != AndroidBuildFlavors::GOOGLEPLAY;
 }
 
 #define FR(FunctionName, ReturnValue, JMethodID, Caller, JMethodName, Signature)                   \

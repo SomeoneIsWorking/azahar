@@ -52,11 +52,11 @@ public:
     /// Queues the provided frame for presentation.
     void Present(Frame* frame);
 
-    /// This is called to notify the rendering backend of a surface change
+    /// The frontend has another native window, or the same one back
     void NotifySurfaceChanged();
 
-    /// Waits for queued frames to present, then destroys the swapchain; the next frame
-    /// presented makes it again.
+    /// Presents every frame handed over, then destroys the swapchain, and on Android the surface,
+    /// since a window there takes one producer. The next frame presented makes them again.
     void ReleaseSwapchain();
 
     [[nodiscard]] vk::RenderPass Renderpass() const noexcept {
@@ -76,6 +76,16 @@ private:
 
     void CopyToSwapchain(Frame* frame);
 
+    /// Makes the swapchain, and the surface when there is none, for frames of this one's size;
+    /// false while there is no window to present to.
+    bool MakeSwapchain(const Frame* frame);
+
+    /// Destroys the swapchain and its surface.
+    void DestroySurface();
+
+    /// Takes a frame that has no window to go to: only its semaphore and fence are settled.
+    void DropFrame(Frame* frame);
+
     vk::RenderPass CreateRenderpass();
 
 private:
@@ -84,7 +94,6 @@ private:
     Scheduler& scheduler;
     bool low_refresh_rate;
     vk::SurfaceKHR surface;
-    vk::SurfaceKHR next_surface{};
     Swapchain swapchain;
     vk::CommandPool command_pool;
     vk::Queue graphics_queue;
@@ -93,17 +102,18 @@ private:
     std::queue<Frame*> free_queue;
     std::queue<Frame*> present_queue;
     std::condition_variable free_cv;
-    std::condition_variable recreate_surface_cv;
     std::condition_variable_any frame_cv;
     std::mutex swapchain_mutex;
-    std::mutex recreate_surface_mutex;
     std::mutex queue_mutex;
     std::mutex free_mutex;
     std::jthread present_thread;
     bool vsync_enabled{};
     bool blit_supported;
     bool use_present_thread{true};
-    void* last_render_surface{};
+    /// The native window `surface` is made on, and one whose surface was lost: nothing is made on
+    /// that until the frontend says so.
+    void* surface_window{};
+    void* lost_window{};
 };
 
 } // namespace Vulkan
