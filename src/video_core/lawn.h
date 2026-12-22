@@ -55,6 +55,18 @@ constexpr LawnKind LawnKindOf(u8 mark) {
 
 inline constexpr std::size_t LawnTrailPoints = 16;
 
+// How a lawn thins with its distance from the eye, in world units: the marker's blades all stand
+// up to `full`, past it a share of them that falls with the distance squared, as a tuft's area on
+// the screen does, and none from `reach`. The marker's first blades are the last to go.
+struct LawnFalloff {
+    float full{370.0f};
+    float reach{2600.0f};
+    // A blade shrinks into its tuft's root over the last part of its way to where it goes.
+    float fade{0.3f};
+    // Tufts spread and their blades widen with the distance past `full`, up to this many times.
+    float spread{2.0f};
+};
+
 // What a lawn draw reads when the marker draws: the game's tick count with an in-between's
 // fraction, the camera, and the points the lawn bends away from (x, y, z, how hard 0 to 1).
 struct LawnView {

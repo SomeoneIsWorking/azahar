@@ -37,6 +37,8 @@ layout (binding = 1, std140) uniform vs_data {
     bool flip_viewport;
     vec4 clip_coef;
     vec4 lawn_clock;
+    vec4 lawn_falloff;
+    vec4 lawn_marker;
     vec4 lawn_trail[16];
 };
 
@@ -171,7 +173,19 @@ const float LAWN_DEPTH = 20.0;
 const float LAWN_LEAN = 1.0;
 const float LAWN_DROP = 0.5;
 
-vec3 LawnPlace(vec3 blade) {
+// The blade by its distance from the eye: spread out with its tuft, and drawn into the tuft's root
+// as it nears the distance where it goes. Blade n of N goes where the share n / N still stands.
+vec3 LawnThinned(vec3 blade) {
+    float rank = (float(gl_VertexIndex / 3) + 0.5) / lawn_marker.x;
+    float gone = min(lawn_falloff.x / sqrt(rank), lawn_falloff.y);
+    float distance = length(lawn_place.xz - lawn_clock.yw);
+    float stands = 1.0 - smoothstep(gone * (1.0 - lawn_falloff.z), gone, distance);
+    float spread = clamp(distance / lawn_falloff.x, 1.0, lawn_falloff.w);
+    return blade * vec3(spread, 1.0, spread) * stands;
+}
+
+vec3 LawnPlace(vec3 marker) {
+    vec3 blade = LawnThinned(marker);
     float c = cos(lawn_place.w);
     float s = sin(lawn_place.w);
     vec3 at = vec3(c * blade.x + s * blade.z, blade.y, c * blade.z - s * blade.x);

@@ -464,7 +464,8 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
     SetupVertexArray();
     if (pipeline_info.state.vertex_layout.lawn != 0) {
         if (is_indexed) {
-            MarkerPass(pipeline_info.state.vertex_layout.lawn).Prepare(vs_data);
+            MarkerPass(pipeline_info.state.vertex_layout.lawn)
+                .Prepare(vs_data, regs.pipeline.num_vertices);
             vs_data_dirty = true;
         } else {
             pipeline_info.state.vertex_layout.lawn = 0;

@@ -38,9 +38,10 @@ public:
         return kind;
     }
 
-    // Reads the draw's view into the uniforms, uploads the tufts when the scene is new, and
-    // picks the cells to draw. Called at the marker's draw before its uniforms upload.
-    void Prepare(Pica::Shader::Generator::VSUniformData& vs_data);
+    // Reads the view of the draw of a marker of `index_count` indices into the uniforms, uploads
+    // the tufts when the scene is new, and picks the cells to draw. Called at the marker's draw
+    // before its uniforms upload.
+    void Prepare(Pica::Shader::Generator::VSUniformData& vs_data, u32 index_count);
 
     // Records the marker's draw of `index_count` indices once a picked tuft; its vertex and
     // index buffers are bound.
@@ -50,7 +51,7 @@ public:
     struct Run {
         u32 first;
         u32 count;
-        u32 detail;
+        float share;
     };
 
 private:

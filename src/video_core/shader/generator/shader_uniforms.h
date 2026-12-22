@@ -72,11 +72,15 @@ struct VSUniformData {
     u32 enable_clip1;
     u32 flip_viewport;
     alignas(16) Common::Vec4f clip_coef;
-    // The lawn draw's tick count in x, and the points it bends away from (VideoCore::LawnView).
+    // The lawn draw's tick count in x and the eye in yzw, how it thins (VideoCore::LawnFalloff:
+    // full, reach, fade, spread), its marker's blades in x, and the points it bends away from
+    // (VideoCore::LawnView).
     alignas(16) Common::Vec4f lawn_clock;
+    alignas(16) Common::Vec4f lawn_falloff;
+    alignas(16) Common::Vec4f lawn_marker;
     std::array<Common::Vec4f, 16> lawn_trail;
 };
-static_assert(sizeof(VSUniformData) == 304,
+static_assert(sizeof(VSUniformData) == 336,
               "The size of the VSUniformData does not match the structure in the shader");
 static_assert(sizeof(VSUniformData) < 16384,
               "VSUniformData structure must be less than 16kb as per the OpenGL spec");

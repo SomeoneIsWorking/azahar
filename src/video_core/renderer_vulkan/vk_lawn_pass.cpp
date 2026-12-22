@@ -18,18 +18,31 @@ namespace Vulkan {
 
 namespace {
 
-// Cells whose centre is within each distance of the eye, in world units, draw the marker's
-// blades divided by the same entry of LAWN_THINNING; farther cells draw none.
-constexpr std::array<float, 3> LAWN_RINGS = {450.0f, 900.0f, 1500.0f};
-constexpr std::array<u32, 3> LAWN_THINNING = {1, 2, 4};
+constexpr VideoCore::LawnFalloff LAWN_FALLOFF{};
+// A cell draws a count of the marker's blades from these shares of a power of two, so cells side by
+// side share a draw.
+constexpr std::array<float, 2> LAWN_SHARES = {0.75f, 1.0f};
 // Cells more than this far off the camera's heading, in its cosine, are behind the view.
 constexpr float LAWN_SIDE = 0.4f;
 // Ivy within this distance of the eye, in world units, draws; it never thins.
 constexpr float IVY_REACH = 1500.0f;
 
+// The share of the marker's blades that stand anywhere in a cell whose nearest tuft is at
+// `distance` from the eye (LawnFalloff), rounded up to one of LAWN_SHARES; 0 past the reach.
+float CellShare(float distance) {
+    if (distance >= LAWN_FALLOFF.reach) {
+        return 0.0f;
+    }
+    const float ratio = LAWN_FALLOFF.full / std::max(distance, LAWN_FALLOFF.full);
+    const float share = ratio * ratio;
+    const float power = std::exp2(std::ceil(std::log2(share)));
+    return share <= power * LAWN_SHARES[0] ? power * LAWN_SHARES[0] : power * LAWN_SHARES[1];
+}
+
 // The marker's first indices a run draws: whole blades, at least one.
-u32 BladeIndices(u32 index_count, u32 detail) {
-    return std::max(3u, index_count / detail / 3 * 3);
+u32 BladeIndices(u32 index_count, float share) {
+    const float blades = std::ceil(static_cast<float>(index_count / 3) * share);
+    return std::max(1u, static_cast<u32>(blades)) * 3;
 }
 
 } // namespace
@@ -84,7 +97,7 @@ bool LawnPass::Claims(PAddr position_array) const {
     return supported && scene && scene->marker == position_array && Count() != 0;
 }
 
-void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
+void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data, u32 index_count) {
     if (!uploaded) {
         uploaded = true;
         if (kind == VideoCore::LawnKind::Ivy) {
@@ -97,7 +110,10 @@ void LawnPass::Prepare(Pica::Shader::Generator::VSUniformData& vs_data) {
         }
     }
     const VideoCore::LawnView view = scene->view();
-    vs_data.lawn_clock = Common::Vec4f{view.ticks, 0.0f, 0.0f, 0.0f};
+    vs_data.lawn_clock = Common::Vec4f{view.ticks, view.eye[0], view.eye[1], view.eye[2]};
+    vs_data.lawn_falloff = Common::Vec4f{LAWN_FALLOFF.full, LAWN_FALLOFF.reach, LAWN_FALLOFF.fade,
+                                         LAWN_FALLOFF.spread};
+    vs_data.lawn_marker = Common::Vec4f{static_cast<float>(index_count / 3), 0.0f, 0.0f, 0.0f};
     for (std::size_t i = 0; i < VideoCore::LawnTrailPoints; i++) {
         const auto& point = view.trail[i];
         vs_data.lawn_trail[i] = Common::Vec4f{point[0], point[1], point[2], point[3]};
@@ -113,7 +129,7 @@ void LawnPass::Pick(const VideoCore::LawnView& view) {
     const float heading = std::hypot(heading_x, heading_z);
     const float half_cell = lawn.cell * 0.75f;
     const bool ivy = kind == VideoCore::LawnKind::Ivy;
-    const float far = (ivy ? IVY_REACH : LAWN_RINGS.back()) + half_cell;
+    const float far = (ivy ? IVY_REACH : LAWN_FALLOFF.reach) + half_cell;
     const auto clamp_to = [](float value, u32 count) {
         return static_cast<u32>(std::clamp(value, 0.0f, static_cast<float>(count - 1)));
     };
@@ -139,18 +155,17 @@ void LawnPass::Pick(const VideoCore::LawnView& view) {
                     LAWN_SIDE - half_cell / distance) {
                 continue;
             }
-            const auto ring = std::find_if(LAWN_RINGS.begin(), LAWN_RINGS.end(),
-                                           [&](float reach) { return distance < reach; });
-            if (ivy ? distance >= IVY_REACH : ring == LAWN_RINGS.end()) {
+            // Ivy draws all of its marker: its leaf and its stem step are both whole.
+            const float whole = distance < IVY_REACH ? 1.0f : 0.0f;
+            const float share = ivy ? whole : CellShare(distance - half_cell);
+            if (share == 0.0f) {
                 continue;
             }
-            // Ivy draws all of its marker: its leaf and its stem step are both whole.
-            const u32 detail = ivy ? 1u : LAWN_THINNING[ring - LAWN_RINGS.begin()];
             if (!runs.empty() && runs.back().first + runs.back().count == first &&
-                runs.back().detail == detail) {
+                runs.back().share == share) {
                 runs.back().count += last - first;
             } else {
-                runs.push_back({first, last - first, detail});
+                runs.push_back({first, last - first, share});
             }
         }
     }
@@ -162,7 +177,7 @@ void LawnPass::Record(u32 index_count, s32 vertex_offset) {
     }
     u32 blades = 0;
     for (const Run& run : runs) {
-        blades += run.count * (BladeIndices(index_count, run.detail) / 3);
+        blades += run.count * (BladeIndices(index_count, run.share) / 3);
     }
     blades_drawn.push_back(blades);
     draws_made.push_back(static_cast<u32>(runs.size()));
@@ -170,7 +185,7 @@ void LawnPass::Record(u32 index_count, s32 vertex_offset) {
         [buffer = buffer.Handle(), runs = runs, index_count, vertex_offset](vk::CommandBuffer cmdbuf) {
             cmdbuf.bindVertexBuffers(LAWN_BINDING, buffer, vk::DeviceSize{0});
             for (const Run& run : runs) {
-                cmdbuf.drawIndexed(BladeIndices(index_count, run.detail), run.count, 0,
+                cmdbuf.drawIndexed(BladeIndices(index_count, run.share), run.count, 0,
                                    vertex_offset, run.first);
             }
         });
