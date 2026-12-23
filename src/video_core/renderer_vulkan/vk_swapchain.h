@@ -31,6 +31,12 @@ public:
     /// Acquires the next image in the swapchain.
     bool AcquireNextImage();
 
+    /// Returns true when the last acquire found no image in time: the compositor holds them all,
+    /// for a window it does not show or because it is gone, which some drivers wait out for ever.
+    bool IsImageLate() const {
+        return image_late;
+    }
+
     /// Presents the current image and move to the next one
     void Present();
 
@@ -124,6 +130,7 @@ private:
     bool needs_recreation = true;
     bool surface_lost = false;
     bool display_lost = false;
+    bool image_late = false;
     bool low_refresh_rate;
 };
 

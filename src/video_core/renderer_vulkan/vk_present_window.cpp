@@ -459,7 +459,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         made = MakeSwapchain(frame);
     }
     while (made && !swapchain.AcquireNextImage()) {
-        made = MakeSwapchain(frame);
+        made = !swapchain.IsImageLate() && MakeSwapchain(frame);
     }
     if (!made) {
         DropFrame(frame);

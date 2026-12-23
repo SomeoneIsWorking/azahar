@@ -117,13 +117,20 @@ bool Swapchain::AcquireNextImage() {
 
     MICROPROFILE_SCOPE(Vulkan_Acquire);
     const vk::Device device = instance.GetDevice();
-    const vk::Result result =
-        device.acquireNextImageKHR(swapchain, std::numeric_limits<u64>::max(),
-                                   image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
+    // Once one was late the frames after it do not wait, until an image is there again.
+    static constexpr u64 LATE_NS = 1'000'000'000;
+    const u64 timeout = image_late ? 0 : LATE_NS;
+    image_late = false;
+    const vk::Result result = device.acquireNextImageKHR(
+        swapchain, timeout, image_acquired[frame_index], VK_NULL_HANDLE, &image_index);
 
     switch (result) {
     case vk::Result::eSuccess:
         break;
+    case vk::Result::eTimeout:
+    case vk::Result::eNotReady:
+        image_late = true;
+        return false;
     case vk::Result::eErrorSurfaceLostKHR:
         surface_lost = true;
         [[fallthrough]];
