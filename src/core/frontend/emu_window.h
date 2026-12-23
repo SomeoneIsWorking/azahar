@@ -169,6 +169,13 @@ public:
     virtual void PollEvents() = 0;
 
     /**
+     * Called once when the window can no longer be presented to because its display is gone, such
+     * as a compositor that ended. Emulation goes on without showing anything. Called from the
+     * thread that presents.
+     */
+    virtual void OnDisplayLost() {}
+
+    /**
      * Returns a GraphicsContext that the frontend provides that is shared with the emu window. This
      * context can be used from other threads for background graphics computation. If the frontend
      * is using a graphics backend that doesn't need anything specific to run on a different thread,

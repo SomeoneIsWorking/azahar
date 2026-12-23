@@ -101,14 +101,9 @@ void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool lo
 
     try {
         swapchain = instance.GetDevice().createSwapchainKHR(swapchain_info);
-    } catch (vk::SurfaceLostKHRError&) {
-        LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
-        surface_lost = true;
-        needs_recreation = true;
+    } catch (const vk::SystemError& error) {
+        SurfaceFailed(error);
         return;
-    } catch (vk::SystemError& err) {
-        LOG_CRITICAL(Render_Vulkan, "{}", err.what());
-        throw;
     }
 
     SetupImages();
@@ -136,6 +131,12 @@ bool Swapchain::AcquireNextImage() {
     case vk::Result::eErrorOutOfDateKHR:
         needs_recreation = true;
         break;
+    case vk::Result::eErrorOutOfHostMemory:
+    case vk::Result::eErrorUnknown:
+        LOG_ERROR(Render_Vulkan, "The display is gone: swapchain acquire returned {}", result);
+        display_lost = true;
+        needs_recreation = true;
+        break;
     default:
         LOG_CRITICAL(Render_Vulkan, "Swapchain acquire returned unknown result {}", result);
         UNREACHABLE();
@@ -160,16 +161,27 @@ void Swapchain::Present() {
     } catch (vk::OutOfDateKHRError&) {
         needs_recreation = true;
         return;
-    } catch (vk::SurfaceLostKHRError&) {
-        surface_lost = true;
-        needs_recreation = true;
+    } catch (const vk::SystemError& error) {
+        SurfaceFailed(error);
         return;
-    } catch (const vk::SystemError& err) {
-        LOG_CRITICAL(Render_Vulkan, "Swapchain presentation failed {}", err.what());
-        UNREACHABLE();
     }
 
     frame_index = (frame_index + 1) % image_count;
+}
+
+void Swapchain::SurfaceFailed(const vk::SystemError& error) {
+    needs_recreation = true;
+    if (error.code() == vk::Result::eErrorSurfaceLostKHR) {
+        LOG_ERROR(Render_Vulkan, "Surface lost: {}", error.what());
+        surface_lost = true;
+        return;
+    }
+    if (error.code() == vk::Result::eErrorDeviceLost) {
+        LOG_CRITICAL(Render_Vulkan, "{}", error.what());
+        throw error;
+    }
+    LOG_ERROR(Render_Vulkan, "The display is gone: {}", error.what());
+    display_lost = true;
 }
 
 void Swapchain::FindPresentFormat() {
@@ -202,10 +214,8 @@ void Swapchain::SetPresentMode() {
     std::vector<vk::PresentModeKHR> modes;
     try {
         modes = instance.GetPhysicalDevice().getSurfacePresentModesKHR(surface);
-    } catch (vk::SurfaceLostKHRError&) {
-        LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
-        surface_lost = true;
-        needs_recreation = true;
+    } catch (const vk::SystemError& error) {
+        SurfaceFailed(error);
         return;
     }
 
@@ -254,10 +264,8 @@ void Swapchain::SetSurfaceProperties() {
     vk::SurfaceCapabilitiesKHR capabilities;
     try {
         capabilities = instance.GetPhysicalDevice().getSurfaceCapabilitiesKHR(surface);
-    } catch (vk::SurfaceLostKHRError&) {
-        LOG_ERROR(Render_Vulkan, "Surface lost during swapchain creation");
-        surface_lost = true;
-        needs_recreation = true;
+    } catch (const vk::SystemError& error) {
+        SurfaceFailed(error);
         return;
     }
 

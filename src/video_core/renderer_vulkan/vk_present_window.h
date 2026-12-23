@@ -80,6 +80,9 @@ private:
     /// false while there is no window to present to.
     bool MakeSwapchain(const Frame* frame);
 
+    /// Stops presenting for good and tells the frontend, once.
+    void LoseDisplay();
+
     /// Destroys the swapchain and its surface.
     void DestroySurface();
 
@@ -114,6 +117,7 @@ private:
     /// that until the frontend says so.
     void* surface_window{};
     void* lost_window{};
+    bool display_lost{};
 };
 
 } // namespace Vulkan

@@ -21,8 +21,8 @@ namespace Vulkan {
 
 namespace {
 
-// Whether a surface keeps every other producer off its native window, so that one is held only while
-// this presents, and whether a lost surface means the window is gone.
+// Whether a surface keeps every other producer off its native window, so that one is held only
+// while this presents, and whether a lost surface means the window is gone.
 #ifdef ANDROID
 constexpr bool WINDOW_TAKES_ONE_PRODUCER = true;
 #else
@@ -387,7 +387,19 @@ void PresentWindow::DestroySurface() {
     }
 }
 
+void PresentWindow::LoseDisplay() {
+    if (!display_lost) {
+        display_lost = true;
+        emu_window.OnDisplayLost();
+    }
+}
+
 bool PresentWindow::MakeSwapchain(const Frame* frame) {
+    if (display_lost || swapchain.IsDisplayLost()) {
+        LoseDisplay();
+        return false;
+    }
+    bool new_surface = false;
     void* const window = emu_window.GetWindowInfo().render_surface;
     if (surface && swapchain.IsSurfaceLost()) {
         if (WINDOW_TAKES_ONE_PRODUCER) {
@@ -404,6 +416,7 @@ bool PresentWindow::MakeSwapchain(const Frame* frame) {
         }
         surface = CreateSurface(instance.GetInstance(), emu_window);
         surface_window = window;
+        new_surface = true;
         if (!surface) {
             lost_window = window;
             return false;
@@ -412,6 +425,13 @@ bool PresentWindow::MakeSwapchain(const Frame* frame) {
     std::scoped_lock submit_lock{scheduler.submit_mutex};
     graphics_queue.waitIdle();
     swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
+    // On a desktop a surface lost as it is made has no display behind it; Android's window comes
+    // and goes, and lost_window waits for the next.
+    if (swapchain.IsDisplayLost() ||
+        (new_surface && swapchain.IsSurfaceLost() && !WINDOW_TAKES_ONE_PRODUCER)) {
+        LoseDisplay();
+        return false;
+    }
     return true;
 }
 

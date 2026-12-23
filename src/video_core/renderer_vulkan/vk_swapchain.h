@@ -43,6 +43,12 @@ public:
         return surface_lost;
     }
 
+    /// Whether the driver failed on the surface for another reason than its loss: the display
+    /// itself is gone, and another surface would fail as well.
+    bool IsDisplayLost() const {
+        return display_lost;
+    }
+
     vk::Image Image() const {
         return images[image_index];
     }
@@ -89,6 +95,8 @@ private:
     /// Sets the surface properties according to device capabilities
     void SetSurfaceProperties();
 
+    /// Notes a driver's failure on the surface; a lost device is not the display's and is thrown.
+    void SurfaceFailed(const vk::SystemError& error);
 
     /// Performs creation of image views and framebuffers from the swapchain images
     void SetupImages();
@@ -115,6 +123,7 @@ private:
     u32 frame_index = 0;
     bool needs_recreation = true;
     bool surface_lost = false;
+    bool display_lost = false;
     bool low_refresh_rate;
 };
 
