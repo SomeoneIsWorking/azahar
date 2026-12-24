@@ -1,0 +1,6 @@
+# The core carries LibreSSL and Zstandard, and a frontend may use its LibreSSL. A system library loaded later, such as
+# libcurl, looks OpenSSL's functions up by name and version, and an unversioned definition here would answer it.
+AZAHAR_CORE {
+    global: *;
+    local: ZSTD*; HUF_*; FSE_*; XXH*;
+};

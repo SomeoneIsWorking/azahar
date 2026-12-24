@@ -23,6 +23,10 @@ else()
         # common's Apple helpers (apple_utils.mm) call AppKit and CoreGraphics, which a frontend outside
         # this tree does not link.
         target_link_libraries(azahar_core PRIVATE "-framework AppKit" "-framework Foundation" "-framework CoreGraphics")
+    else()
+        # The system's libraries keep to their own OpenSSL and Zstandard (azahar_core.map).
+        target_link_options(azahar_core PRIVATE "LINKER:--version-script,${CMAKE_CURRENT_SOURCE_DIR}/azahar_core.map")
+        set_property(TARGET azahar_core APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/azahar_core.map")
     endif()
     target_compile_definitions(azahar_core INTERFACE ${core_definitions})
     target_compile_features(azahar_core INTERFACE cxx_std_20)
