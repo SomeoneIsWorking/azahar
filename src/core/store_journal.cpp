@@ -2,12 +2,31 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <array>
 #include <cstring>
+#include <utility>
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/vm_manager.h"
 #include "core/store_journal.h"
 
 namespace Memory {
+namespace {
+
+// Both pages are read and written once, a cache line at a time.
+void SwapPage(u8* a, u8* b) {
+    constexpr std::size_t Line = 64;
+    static_assert(CITRA_PAGE_SIZE % Line == 0);
+    for (std::size_t at = 0; at < CITRA_PAGE_SIZE; at += Line) {
+        std::array<u8, Line> from_a;
+        std::array<u8, Line> from_b;
+        std::memcpy(from_a.data(), a + at, Line);
+        std::memcpy(from_b.data(), b + at, Line);
+        std::memcpy(a + at, from_b.data(), Line);
+        std::memcpy(b + at, from_a.data(), Line);
+    }
+}
+
+} // namespace
 
 StoreJournal::StoreJournal(MemorySystem& memory_) : memory(memory_) {}
 
@@ -83,7 +102,13 @@ void StoreJournal::SavePage(u8* host_page, VAddr vaddr, bool cached) {
     if (saved.contains(host_page)) {
         return;
     }
-    auto bytes = std::make_unique<std::array<u8, CITRA_PAGE_SIZE>>();
+    std::unique_ptr<PageBytes> bytes;
+    if (spare.empty()) {
+        bytes = std::make_unique_for_overwrite<PageBytes>();
+    } else {
+        bytes = std::move(spare.back());
+        spare.pop_back();
+    }
     std::memcpy(bytes->data(), host_page, CITRA_PAGE_SIZE);
     saved.emplace(host_page, pages.size());
     pages.push_back({host_page, vaddr, cached, std::move(bytes)});
@@ -100,11 +125,8 @@ void StoreJournal::Rollback() {
 }
 
 void StoreJournal::Exchange() {
-    std::array<u8, CITRA_PAGE_SIZE> held_bytes;
     for (const Page& page : pages) {
-        std::memcpy(held_bytes.data(), page.host, CITRA_PAGE_SIZE);
-        std::memcpy(page.host, page.bytes->data(), CITRA_PAGE_SIZE);
-        *page.bytes = held_bytes;
+        SwapPage(page.host, page.bytes->data());
         if (page.cached) {
             memory.RasterizerFlushVirtualRegion(page.vaddr, CITRA_PAGE_SIZE, FlushMode::Invalidate);
         }
@@ -117,6 +139,11 @@ const u8* StoreJournal::SavedBytes(const u8* host_page) const {
 }
 
 void StoreJournal::Clear() {
+    // The buffers are kept: a frame saves hundreds of pages, and an allocator that gives freed
+    // memory back to the system (Android's) spends more on that than the copies cost.
+    for (Page& page : pages) {
+        spare.push_back(std::move(page.bytes));
+    }
     pages.clear();
     saved.clear();
     held_reads = 0;

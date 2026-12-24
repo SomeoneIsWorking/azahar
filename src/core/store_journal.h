@@ -6,9 +6,10 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
-#include <unordered_map>
 #include <vector>
+#include <tsl/robin_map.h>
 #include "common/common_types.h"
 #include "core/memory.h"
 
@@ -25,11 +26,12 @@ namespace Memory {
 // memory blocks the HLE services write) are not seen.
 class StoreJournal {
 public:
+    using PageBytes = std::array<u8, CITRA_PAGE_SIZE>;
     struct Page {
         u8* host;
         VAddr vaddr;
         bool cached;
-        std::unique_ptr<std::array<u8, CITRA_PAGE_SIZE>> bytes;
+        std::unique_ptr<PageBytes> bytes;
     };
 
     explicit StoreJournal(MemorySystem& memory);
@@ -74,8 +76,16 @@ private:
     PageTable* table = nullptr;
     std::vector<std::size_t> armed;
     std::vector<bool> held;
-    std::unordered_map<u8*, std::size_t> saved;
+    // Pages are aligned, so the low bits of their addresses are all the same.
+    struct PageHash {
+        std::size_t operator()(const u8* page) const {
+            return reinterpret_cast<std::uintptr_t>(page) >> CITRA_PAGE_BITS;
+        }
+    };
+    tsl::robin_map<u8*, std::size_t, PageHash> saved;
     std::vector<Page> pages;
+    // Buffers of pages forgotten, for the next ones saved.
+    std::vector<std::unique_ptr<PageBytes>> spare;
     u64 held_reads = 0;
 };
 
