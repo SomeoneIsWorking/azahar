@@ -16,7 +16,21 @@ static constexpr float TOP_SCREEN_ASPECT_RATIO =
 static constexpr float BOT_SCREEN_ASPECT_RATIO =
     static_cast<float>(Core::kScreenBottomHeight) / Core::kScreenBottomWidth;
 
+// The scale for a top screen stretched to another shape than its own: that of the 5:3 picture with
+// as many pixels, where its width alone would render a wide window far more of them than it shows.
+static u32 StretchedScalingRatio(float across, float down) {
+    return static_cast<u32>(std::max(std::ceil(std::sqrt(across * down)), 1.0f));
+}
+
 u32 FramebufferLayout::GetScalingRatio() const {
+    const u32 long_side = is_rotated ? top_screen.GetWidth() : top_screen.GetHeight();
+    const u32 short_side = is_rotated ? top_screen.GetHeight() : top_screen.GetWidth();
+    const float across = static_cast<float>(long_side) / Core::kScreenTopWidth;
+    const float down = static_cast<float>(short_side) / Core::kScreenTopHeight;
+    // Whole pixels leave a picture of the screen's own shape up to one off on a side.
+    if (std::abs(across - down) > 1.5f / Core::kScreenTopHeight) {
+        return StretchedScalingRatio(across, down);
+    }
     if (is_rotated) {
         return static_cast<u32>(((top_screen.GetWidth() - 1) / Core::kScreenTopWidth) + 1);
     } else {
