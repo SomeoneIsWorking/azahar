@@ -12,6 +12,7 @@
 #include <fmt/chrono.h>
 #include <fmt/format.h>
 #include "common/file_util.h"
+#include "common/logging/log.h"
 #include "common/settings.h"
 #include "core/core_timing.h"
 #include "core/perf_stats.h"
@@ -55,7 +56,9 @@ void PerfStats::BeginSVCProcessing() {
 }
 
 void PerfStats::EndSVCProcessing() {
-    accumulated_svc_time += (Clock::now() - start_svc_time);
+    const auto spent = Clock::now() - start_svc_time;
+    accumulated_svc_time += spent;
+    phases.svc += spent;
 }
 
 void PerfStats::BeginIPCProcessing() {
@@ -63,7 +66,9 @@ void PerfStats::BeginIPCProcessing() {
 }
 
 void PerfStats::EndIPCProcessing() {
-    accumulated_ipc_time += (Clock::now() - start_ipc_time);
+    const auto spent = Clock::now() - start_ipc_time;
+    accumulated_ipc_time += spent;
+    phases.ipc += spent;
 }
 
 void PerfStats::BeginGPUProcessing() {
@@ -71,7 +76,9 @@ void PerfStats::BeginGPUProcessing() {
 }
 
 void PerfStats::EndGPUProcessing() {
-    accumulated_gpu_time += (Clock::now() - start_gpu_time);
+    const auto spent = Clock::now() - start_gpu_time;
+    accumulated_gpu_time += spent;
+    phases.gpu += spent;
 }
 
 void PerfStats::StartSwap() {
@@ -79,7 +86,9 @@ void PerfStats::StartSwap() {
 }
 
 void PerfStats::EndSwap() {
-    accumulated_swap_time += (Clock::now() - start_swap_time);
+    const auto spent = Clock::now() - start_swap_time;
+    accumulated_swap_time += spent;
+    phases.swap += spent;
 }
 
 void PerfStats::BeginSystemFrame() {
@@ -119,6 +128,35 @@ void PerfStats::AddWindowPresent(bool in_between) {
 
     window_presents += 1;
     in_between_presents += in_between ? 1 : 0;
+
+    const auto now = Clock::now();
+    if (last_present != Clock::time_point{}) {
+        const auto interval = now - last_present;
+        const double vblanks = duration_cast<DoubleSecs>(interval).count() / FRAME_LENGTH;
+        late_presents += vblanks > 1.5 ? 1 : 0;
+        longest_present_interval = std::max(longest_present_interval, interval);
+        if (vblanks > 2.0) {
+            very_late_presents += 1;
+            const auto ms = [](Clock::duration spent) {
+                return std::chrono::duration<double, std::milli>(spent).count();
+            };
+            // Each phase holds the next: a service call is an SVC, and the GPU's work an IPC.
+            LOG_INFO(Core,
+                     "A late frame: {:.1f} ms after the one before, of them {:.1f} in system "
+                     "calls, {:.1f} in services, {:.1f} in drawing, {:.1f} in presenting",
+                     ms(interval), ms(phases.svc - phases_at_present.svc),
+                     ms(phases.ipc - phases_at_present.ipc), ms(phases.gpu - phases_at_present.gpu),
+                     ms(phases.swap - phases_at_present.swap));
+        }
+    }
+    last_present = now;
+    phases_at_present = phases;
+}
+
+void PerfStats::RestartPresentIntervals() {
+    std::scoped_lock lock{object_mutex};
+
+    last_present = {};
 }
 
 double PerfStats::GetMeanFrametime() const {
@@ -146,6 +184,10 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     last_stats.game_fps = static_cast<double>(game_frames) / interval;
     last_stats.window_present_fps = static_cast<double>(window_presents) / interval;
     last_stats.in_between_present_fps = static_cast<double>(in_between_presents) / interval;
+    last_stats.late_presents = late_presents;
+    last_stats.very_late_presents = very_late_presents;
+    last_stats.longest_present_interval =
+        duration_cast<DoubleSecs>(longest_present_interval).count();
     last_stats.time_vblank_interval =
         system_frames ? (duration_cast<DoubleSecs>(accumulated_frametime).count() /
                          static_cast<double>(system_frames))
@@ -190,6 +232,9 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     game_frames = 0;
     window_presents = 0;
     in_between_presents = 0;
+    late_presents = 0;
+    very_late_presents = 0;
+    longest_present_interval = Clock::duration::zero();
     artic_transmitted = 0;
     prev_artic_event.raw &= artic_events.raw;
 

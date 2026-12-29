@@ -59,6 +59,11 @@ public:
         double window_present_fps;
         /// Presents to the main window that showed a section replay's in-between, in Hz
         double in_between_present_fps;
+        /// Presents to the main window more than 1.5 and more than 2 vblanks after the one before
+        u32 late_presents;
+        u32 very_late_presents;
+        /// Longest walltime in seconds between two presents to the main window
+        double longest_present_interval;
         /// Walltime in seconds, between guest vblank events
         double time_vblank_interval;
         // Walltime in seconds of the vblank interval spent in SVC processing, excluding GPU and IPC
@@ -92,6 +97,8 @@ public:
     void EndSystemFrame();
     void EndGameFrame();
     void AddWindowPresent(bool in_between);
+    /// The next present is counted from nothing: the game was held meanwhile (a menu, a pause).
+    void RestartPresentIntervals();
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 
@@ -154,6 +161,21 @@ private:
     /// Presents to the main window since last reset, and those that showed an in-between
     u32 window_presents = 0;
     u32 in_between_presents = 0;
+    u32 late_presents = 0;
+    u32 very_late_presents = 0;
+    Clock::duration longest_present_interval = Clock::duration::zero();
+
+    /// Cumulative durations of the phases the emulation thread's time is told apart by
+    struct Phases {
+        Clock::duration svc = Clock::duration::zero();
+        Clock::duration ipc = Clock::duration::zero();
+        Clock::duration gpu = Clock::duration::zero();
+        Clock::duration swap = Clock::duration::zero();
+    };
+    /// Since the game started, never reset, and as they were at the last present
+    Phases phases;
+    Phases phases_at_present;
+    Clock::time_point last_present{};
     /// Cumulative number of transmitted artic base traffic
     std::atomic<u32> artic_transmitted = 0;
     // System events that affect performance
