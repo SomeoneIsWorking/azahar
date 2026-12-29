@@ -358,13 +358,9 @@ void PresentWindow::ReleaseSwapchain() {
     scheduler.WaitWorker();
     WaitPresent();
     std::scoped_lock swapchain_lock{swapchain_mutex};
-    if (WINDOW_TAKES_ONE_PRODUCER) {
-        DestroySurface();
-        return;
-    }
-    std::scoped_lock submit_lock{scheduler.submit_mutex};
-    graphics_queue.waitIdle();
-    swapchain.Destroy();
+    // The surface goes too: on Wayland the driver keeps the window's explicit sync object with it,
+    // and a compositor closes a client that makes a second one for the same window.
+    DestroySurface();
 }
 
 void PresentWindow::NotifySurfaceChanged() {
