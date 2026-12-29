@@ -333,6 +333,10 @@ public:
 
     bool TryBuild(bool wait_built);
 
+    /// Returns once the pipeline is built. One no worker has begun is built here, so a draw does
+    /// not wait for the pipelines queued before its own.
+    void Finish();
+
     bool Build(bool fail_on_compile_required = false);
 
     [[nodiscard]] vk::Pipeline Handle() const noexcept {
@@ -351,6 +355,7 @@ private:
     PipelineInfo info;
     std::array<Shader*, 3> stages;
     bool is_pending{};
+    std::atomic_flag claimed; ///< Set by the thread that builds a queued pipeline.
 };
 
 } // namespace Vulkan

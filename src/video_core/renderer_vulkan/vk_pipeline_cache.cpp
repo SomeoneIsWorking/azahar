@@ -94,7 +94,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
       trivial_vertex_shader{
           instance, vk::ShaderStageFlagBits::eVertex,
           GLSL::GenerateTrivialVertexShader(instance.IsShaderClipDistanceSupported(), true)} {
-    scheduler.RegisterOnDispatch([this] { update_queue.Flush(); });
+    scheduler.RegisterOnDispatch([this] {
+        update_queue.Flush();
+        SaveNewPipelines();
+    });
     profile = Pica::Shader::Profile{
         .enable_accurate_mul = false,
         .has_separable_shaders = true,
@@ -179,9 +182,11 @@ void PipelineCache::SwitchCache(u64 title_id, const std::atomic_bool& stop_loadi
     LOG_INFO(Render_Vulkan, "Switching pipeline cache to title_id={:016X}", title_id);
 
     // Save current driver cache, update program ID and load the new driver cache
+    pipeline_workers.WaitForRequests();
     SaveDriverPipelineDiskCache();
     SetProgramID(title_id);
     LoadDriverPipelineDiskCache(stop_loading, nullptr);
+    pipelines_unsaved = false;
 
     // Switch the disk shader cache after driver cache is switched
     SwitchDiskCache(title_id, stop_loading, callback);
@@ -281,17 +286,52 @@ void PipelineCache::SaveDriverPipelineDiskCache() {
     const auto cache_file_path =
         fmt::format("{}{:016X}-{:X}{:X}.bin", cache_dir, program_id, vendor_id, device_id);
 
-    FileUtil::IOFile cache_file{cache_file_path, "wb"};
-    if (!cache_file.IsOpen()) {
-        LOG_ERROR(Render_Vulkan, "Unable to open pipeline cache for writing");
-        return;
-    }
-
     const vk::Device device = instance.GetDevice();
     const auto cache_data = device.getPipelineCacheData(*driver_pipeline_cache);
-    if (cache_file.WriteBytes(cache_data.data(), cache_data.size()) != cache_data.size()) {
-        LOG_ERROR(Render_Vulkan, "Error during pipeline cache write");
+
+    // Written beside the old one and moved over it, so a program ended meanwhile leaves a whole
+    // one.
+    const auto new_file_path = cache_file_path + ".new";
+    {
+        FileUtil::IOFile cache_file{new_file_path, "wb"};
+        if (!cache_file.IsOpen()) {
+            LOG_ERROR(Render_Vulkan, "Unable to open pipeline cache for writing");
+            return;
+        }
+        if (cache_file.WriteBytes(cache_data.data(), cache_data.size()) != cache_data.size()) {
+            LOG_ERROR(Render_Vulkan, "Error during pipeline cache write");
+            return;
+        }
+    }
+    FileUtil::Rename(new_file_path, cache_file_path);
+}
+
+void PipelineCache::SaveNewPipelines() {
+    using namespace std::chrono_literals;
+    if (!pipelines_unsaved || saving_pipelines ||
+        std::chrono::steady_clock::now() - last_pipeline < 5s) {
         return;
+    }
+    LOG_INFO(Render_Vulkan, "Storing the driver's pipeline cache");
+    pipelines_unsaved = false;
+    saving_pipelines = true;
+    pipeline_workers.QueueWork([this] {
+        SaveDriverPipelineDiskCache();
+        saving_pipelines = false;
+    });
+}
+
+void PipelineCache::FinishPipeline(GraphicsPipeline& pipeline) {
+    if (pipeline.IsDone()) {
+        return;
+    }
+    constexpr std::chrono::milliseconds SEEN{4};
+    const auto start = std::chrono::steady_clock::now();
+    pipeline.Finish();
+    const auto waited = std::chrono::steady_clock::now() - start;
+    if (waited >= SEEN) {
+        LOG_INFO(Render_Vulkan, "A draw waited {} ms for its pipeline",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(waited).count());
     }
 }
 
@@ -371,8 +411,12 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
     }
 
     GraphicsPipeline* const pipeline = curr_disk_cache->GetPipeline(info);
-    if (!pipeline->IsDone() && !pipeline->TryBuild(wait_built)) {
-        return false;
+    if (!pipeline->IsDone()) {
+        pipelines_unsaved = true;
+        last_pipeline = std::chrono::steady_clock::now();
+        if (!pipeline->TryBuild(wait_built)) {
+            return false;
+        }
     }
 
     const bool is_dirty = scheduler.IsStateDirty(StateFlags::Pipeline);
@@ -479,9 +523,7 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
         }
 
         if (pipeline_dirty) {
-            if (!pipeline->IsDone()) {
-                pipeline->WaitDone();
-            }
+            FinishPipeline(*pipeline);
             cmdbuf.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline->Handle());
         }
 

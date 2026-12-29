@@ -101,9 +101,24 @@ bool GraphicsPipeline::TryBuild(bool wait_built) {
     }
 
     // Fallback to (a)synchronous compilation
-    worker->QueueWork([this] { Build(); });
+    worker->QueueWork([this] {
+        if (!claimed.test_and_set()) {
+            Build();
+        }
+    });
     is_pending = true;
     return wait_built;
+}
+
+void GraphicsPipeline::Finish() {
+    if (IsDone()) {
+        return;
+    }
+    if (!claimed.test_and_set()) {
+        Build();
+        return;
+    }
+    WaitDone();
 }
 
 bool GraphicsPipeline::Build(bool fail_on_compile_required) {

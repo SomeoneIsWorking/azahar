@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <atomic>
 #include <bitset>
+#include <chrono>
 
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -111,6 +113,13 @@ private:
     /// Stores the generated pipeline cache
     void SaveDriverPipelineDiskCache();
 
+    /// Stores the generated pipeline cache on a worker once the pipelines built since the last time
+    /// have settled. An app may be ended without being closed, as Android does.
+    void SaveNewPipelines();
+
+    /// Waits for a pipeline a draw needs, and logs a wait long enough to be seen
+    void FinishPipeline(GraphicsPipeline& pipeline);
+
     /// Loads the shader disk cache
     void LoadDiskCache(const std::atomic_bool& stop_loading = std::atomic_bool{false},
                        const VideoCore::DiskResourceLoadCallback& callback = {});
@@ -145,6 +154,9 @@ private:
 
     Pica::Shader::Profile profile{};
     vk::UniquePipelineCache driver_pipeline_cache;
+    bool pipelines_unsaved{}; ///< Pipelines were built that the stored driver cache may lack.
+    std::chrono::steady_clock::time_point last_pipeline{};
+    std::atomic_bool saving_pipelines{};
     vk::UniquePipelineLayout pipeline_layout;
     std::size_t num_worker_threads;
     Common::ThreadWorker pipeline_workers;
