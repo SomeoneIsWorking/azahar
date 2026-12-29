@@ -109,10 +109,18 @@ public:
                            const Layout::FramebufferLayout& layout);
 
 protected:
+    /// Waits until the frame limiter's time for this frame, once a frame. A renderer calls it just
+    /// before it hands the finished image over, so images are shown evenly however long each took
+    /// to make; otherwise EndFrame does.
+    void WaitForFrameTime();
+
     Core::System& system;
     RendererSettings settings;
     Frontend::EmuWindow& render_window;    /// Reference to the render window handle.
     Frontend::EmuWindow* secondary_window; /// Reference to the secondary render window handle.
+
+private:
+    bool waited_for_frame_time = false;
 
 protected:
     f32 current_fps = 0.0f; /// Current framerate, should be set by the renderer

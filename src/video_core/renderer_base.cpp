@@ -40,17 +40,23 @@ void RendererBase::UpdateCurrentFramebufferLayout(bool is_portrait_mode) {
     }
 }
 
-void RendererBase::EndFrame() {
-    current_frame++;
-
+void RendererBase::WaitForFrameTime() {
+    if (waited_for_frame_time) {
+        return;
+    }
+    waited_for_frame_time = true;
     system.perf_stats->EndSystemFrame();
-
-    render_window.PollEvents();
-
     const auto limited = Core::PerfStats::Clock::now();
     system.frame_limiter.DoFrameLimiting(system.CoreTiming().GetGlobalTimeUs());
     system.perf_stats->AddLimiterWait(Core::PerfStats::Clock::now() - limited);
     system.perf_stats->BeginSystemFrame();
+}
+
+void RendererBase::EndFrame() {
+    current_frame++;
+    WaitForFrameTime();
+    waited_for_frame_time = false;
+    render_window.PollEvents();
 }
 
 bool RendererBase::IsScreenshotPending() const {

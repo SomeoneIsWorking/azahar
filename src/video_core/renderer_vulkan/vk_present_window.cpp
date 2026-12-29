@@ -304,6 +304,8 @@ void PresentWindow::Present(Frame* frame) {
         present_queue.push(frame);
         frame_cv.notify_one();
     });
+    // The frame is not left to wait for the next frame's first draws, which would send it on.
+    scheduler.DispatchWork();
 }
 
 void PresentWindow::WaitPresent() {

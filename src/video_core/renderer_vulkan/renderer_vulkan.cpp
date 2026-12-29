@@ -297,6 +297,12 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
 
         DrawScreens(frame, layout, flipped);
         scheduler.Flush(frame->render_ready);
+        if (!isSecondaryWindow) {
+            // The GPU draws while the thread waits, and the frame is shown on time.
+            system.perf_stats->EndSwap();
+            WaitForFrameTime();
+            system.perf_stats->StartSwap();
+        }
         window.Present(frame);
         if (!isSecondaryWindow) {
             system.perf_stats->AddWindowPresent(showing_in_between);
