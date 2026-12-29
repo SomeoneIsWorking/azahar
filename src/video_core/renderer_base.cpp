@@ -47,7 +47,9 @@ void RendererBase::EndFrame() {
 
     render_window.PollEvents();
 
+    const auto limited = Core::PerfStats::Clock::now();
     system.frame_limiter.DoFrameLimiting(system.CoreTiming().GetGlobalTimeUs());
+    system.perf_stats->AddLimiterWait(Core::PerfStats::Clock::now() - limited);
     system.perf_stats->BeginSystemFrame();
 }
 

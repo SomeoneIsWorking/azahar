@@ -563,16 +563,21 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
         .pSignalSemaphores = &present_ready,
     };
 
-    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    {
+        std::scoped_lock submit_lock{scheduler.submit_mutex};
 
-    try {
-        graphics_queue.submit(submit_info, frame->present_done);
-    } catch (vk::DeviceLostError& err) {
-        LOG_CRITICAL(Render_Vulkan, "Device lost during present submit: {}", err.what());
-        UNREACHABLE();
+        try {
+            graphics_queue.submit(submit_info, frame->present_done);
+        } catch (vk::DeviceLostError& err) {
+            LOG_CRITICAL(Render_Vulkan, "Device lost during present submit: {}", err.what());
+            UNREACHABLE();
+        }
+
+        swapchain.Present();
     }
-
-    swapchain.Present();
+    if (shown) {
+        shown();
+    }
 }
 
 vk::RenderPass PresentWindow::CreateRenderpass() {

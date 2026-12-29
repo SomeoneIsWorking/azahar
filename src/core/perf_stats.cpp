@@ -18,6 +18,12 @@
 #include "core/perf_stats.h"
 #include "video_core/gpu.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 using namespace std::chrono_literals;
 using DoubleSecs = std::chrono::duration<double, std::chrono::seconds::period>;
 using std::chrono::duration_cast;
@@ -29,6 +35,29 @@ constexpr double FRAME_LENGTH = 1.0 / SCREEN_REFRESH_RATE;
 constexpr std::size_t IgnoreFrames = 5;
 
 namespace Core {
+namespace {
+
+/// The processor time the calling thread has used since it started
+PerfStats::Clock::duration ThreadProcessorTime() {
+#ifdef _WIN32
+    FILETIME created, ended, kernel, user;
+    if (!GetThreadTimes(GetCurrentThread(), &created, &ended, &kernel, &user)) {
+        return {};
+    }
+    const auto ticks = [](const FILETIME& time) {
+        return (static_cast<u64>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    return duration_cast<PerfStats::Clock::duration>(
+        std::chrono::nanoseconds{(ticks(kernel) + ticks(user)) * 100});
+#else
+    timespec spent{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spent);
+    return duration_cast<PerfStats::Clock::duration>(std::chrono::seconds{spent.tv_sec} +
+                                                     std::chrono::nanoseconds{spent.tv_nsec});
+#endif
+}
+
+} // namespace
 
 bool PerfStats::game_frames_updated = true;
 
@@ -130,6 +159,7 @@ void PerfStats::AddWindowPresent(bool in_between) {
     in_between_presents += in_between ? 1 : 0;
 
     const auto now = Clock::now();
+    phases.processor = ThreadProcessorTime();
     if (last_present != Clock::time_point{}) {
         const auto interval = now - last_present;
         const double vblanks = duration_cast<DoubleSecs>(interval).count() / FRAME_LENGTH;
@@ -140,12 +170,17 @@ void PerfStats::AddWindowPresent(bool in_between) {
             const auto ms = [](Clock::duration spent) {
                 return std::chrono::duration<double, std::milli>(spent).count();
             };
-            // Each phase holds the next: a service call is an SVC, and the GPU's work an IPC.
+            // Each of the first three holds the next: a service call is an SVC, and the GPU's work
+            // an IPC.
             LOG_INFO(Core,
-                     "A late frame: {:.1f} ms after the one before, of them {:.1f} in system "
+                     "A late frame: {:.1f} ms after the one before, {:.1f} of processor time; "
+                     "{:.1f} in the frame limiter, {:.1f} in the in-between, {:.1f} in system "
                      "calls, {:.1f} in services, {:.1f} in drawing, {:.1f} in presenting",
-                     ms(interval), ms(phases.svc - phases_at_present.svc),
-                     ms(phases.ipc - phases_at_present.ipc), ms(phases.gpu - phases_at_present.gpu),
+                     ms(interval), ms(phases.processor - phases_at_present.processor),
+                     ms(phases.limiter - phases_at_present.limiter),
+                     ms(phases.replay - phases_at_present.replay),
+                     ms(phases.svc - phases_at_present.svc), ms(phases.ipc - phases_at_present.ipc),
+                     ms(phases.gpu - phases_at_present.gpu),
                      ms(phases.swap - phases_at_present.swap));
         }
     }
@@ -157,6 +192,29 @@ void PerfStats::RestartPresentIntervals() {
     std::scoped_lock lock{object_mutex};
 
     last_present = {};
+    last_shown = {};
+}
+
+void PerfStats::AddWindowShown() {
+    std::scoped_lock lock{object_mutex};
+
+    const auto now = Clock::now();
+    if (last_shown != Clock::time_point{}) {
+        const auto interval = now - last_shown;
+        const double vblanks = duration_cast<DoubleSecs>(interval).count() / FRAME_LENGTH;
+        late_shown += vblanks > 1.5 ? 1 : 0;
+        very_late_shown += vblanks > 2.0 ? 1 : 0;
+        longest_shown_interval = std::max(longest_shown_interval, interval);
+    }
+    last_shown = now;
+}
+
+void PerfStats::AddLimiterWait(Clock::duration spent) {
+    phases.limiter += spent;
+}
+
+void PerfStats::AddReplay(Clock::duration spent) {
+    phases.replay += spent;
 }
 
 double PerfStats::GetMeanFrametime() const {
@@ -188,6 +246,9 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     last_stats.very_late_presents = very_late_presents;
     last_stats.longest_present_interval =
         duration_cast<DoubleSecs>(longest_present_interval).count();
+    last_stats.late_shown = late_shown;
+    last_stats.very_late_shown = very_late_shown;
+    last_stats.longest_shown_interval = duration_cast<DoubleSecs>(longest_shown_interval).count();
     last_stats.time_vblank_interval =
         system_frames ? (duration_cast<DoubleSecs>(accumulated_frametime).count() /
                          static_cast<double>(system_frames))
@@ -235,6 +296,9 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     late_presents = 0;
     very_late_presents = 0;
     longest_present_interval = Clock::duration::zero();
+    late_shown = 0;
+    very_late_shown = 0;
+    longest_shown_interval = Clock::duration::zero();
     artic_transmitted = 0;
     prev_artic_event.raw &= artic_events.raw;
 

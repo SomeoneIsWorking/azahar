@@ -64,6 +64,10 @@ public:
         u32 very_late_presents;
         /// Longest walltime in seconds between two presents to the main window
         double longest_present_interval;
+        /// The same of the images as the window system took them, after any queue before it
+        u32 late_shown;
+        u32 very_late_shown;
+        double longest_shown_interval;
         /// Walltime in seconds, between guest vblank events
         double time_vblank_interval;
         // Walltime in seconds of the vblank interval spent in SVC processing, excluding GPU and IPC
@@ -99,6 +103,11 @@ public:
     void AddWindowPresent(bool in_between);
     /// The next present is counted from nothing: the game was held meanwhile (a menu, a pause).
     void RestartPresentIntervals();
+    /// The window system took an image of the main window. Called on the thread that hands it over.
+    void AddWindowShown();
+    /// The emulation thread waited for the frame limiter, or made a section replay's in-between.
+    void AddLimiterWait(Clock::duration spent);
+    void AddReplay(Clock::duration spent);
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 
@@ -164,6 +173,9 @@ private:
     u32 late_presents = 0;
     u32 very_late_presents = 0;
     Clock::duration longest_present_interval = Clock::duration::zero();
+    u32 late_shown = 0;
+    u32 very_late_shown = 0;
+    Clock::duration longest_shown_interval = Clock::duration::zero();
 
     /// Cumulative durations of the phases the emulation thread's time is told apart by
     struct Phases {
@@ -171,11 +183,16 @@ private:
         Clock::duration ipc = Clock::duration::zero();
         Clock::duration gpu = Clock::duration::zero();
         Clock::duration swap = Clock::duration::zero();
+        Clock::duration limiter = Clock::duration::zero();
+        Clock::duration replay = Clock::duration::zero();
+        /// The thread's own processor time: the rest it waited, or another program had the core
+        Clock::duration processor = Clock::duration::zero();
     };
     /// Since the game started, never reset, and as they were at the last present
     Phases phases;
     Phases phases_at_present;
     Clock::time_point last_present{};
+    Clock::time_point last_shown{};
     /// Cumulative number of transmitted artic base traffic
     std::atomic<u32> artic_transmitted = 0;
     // System events that affect performance

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <queue>
 #include "common/polyfill_thread.h"
@@ -55,6 +56,12 @@ public:
     /// The frontend has another native window, or the same one back
     void NotifySurfaceChanged();
 
+    /// `shown_` is called on the presenting thread once the window system took an image. Set before
+    /// the first frame.
+    void OnShown(std::function<void()> shown_) {
+        shown = std::move(shown_);
+    }
+
     /// Presents every frame handed over, then destroys the swapchain, and on Android the surface,
     /// since a window there takes one producer. The next frame presented makes them again.
     void ReleaseSwapchain();
@@ -92,6 +99,7 @@ private:
     vk::RenderPass CreateRenderpass();
 
 private:
+    std::function<void()> shown;
     Frontend::EmuWindow& emu_window;
     const Instance& instance;
     Scheduler& scheduler;

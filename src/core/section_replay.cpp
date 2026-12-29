@@ -14,6 +14,7 @@
 #include "core/hle/kernel/process.h"
 #include "core/hle/kernel/thread.h"
 #include "core/memory.h"
+#include "core/perf_stats.h"
 #include "core/section_replay.h"
 #include "core/store_journal.h"
 #include "video_core/gpu.h"
@@ -322,10 +323,12 @@ void SectionReplay::AfterRun(ARM_Interface& cpu) {
         return;
     }
     pending = false;
+    const auto started = PerfStats::Clock::now();
     if (handler) {
         handler(*this);
     }
     section->Clear();
+    system.perf_stats->AddReplay(PerfStats::Clock::now() - started);
 }
 
 void SectionReplay::Stop(ARM_Interface& cpu, std::string why) {
