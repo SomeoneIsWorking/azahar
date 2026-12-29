@@ -141,7 +141,7 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
                                          update_queue,
                                          main_present_window.ImageCount()},
       present_heap{instance, scheduler.GetMasterSemaphore(), PRESENT_BINDINGS, 32} {
-    main_present_window.OnShown([this] { system.perf_stats->AddWindowShown(); });
+    main_present_window.OnShown([this] { this->system.perf_stats->AddWindowShown(); });
     CompileShaders();
     BuildLayouts();
     BuildPipelines();
