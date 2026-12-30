@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <utility>
 #include "common/microprofile.h"
 #include "common/settings.h"
 #include "common/thread.h"
@@ -102,6 +103,9 @@ bool CanBlitToSwapchain(const vk::PhysicalDevice& physical_device, vk::Format fo
             },
     };
 }
+
+/// How long a window that fell behind is presented the newest image alone.
+constexpr std::chrono::seconds SLOW_WINDOW{1};
 
 } // Anonymous namespace
 
@@ -256,13 +260,25 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
 Frame* PresentWindow::GetRenderFrame() {
     MICROPROFILE_SCOPE(Vulkan_WaitPresent);
 
-    // Wait for free presentation frames
-    std::unique_lock lock{free_mutex};
-    free_cv.wait(lock, [this] { return !free_queue.empty(); });
+    // Wait for free presentation frames, or for one that waits for the window
+    std::unique_lock lock{queue_mutex};
+    free_cv.wait(lock, [this] { return !free_queue.empty() || !present_queue.empty(); });
 
-    // Take the frame from the queue
-    Frame* frame = free_queue.front();
-    free_queue.pop();
+    // Take the frame from the queue. With none free the window shows fewer images a second than are
+    // made (a 50 Hz screen, a compositor's frame limit): the oldest one waiting is left out, so that
+    // the emulation keeps its speed.
+    const bool leave_out = free_queue.empty();
+    auto& queue = leave_out ? present_queue : free_queue;
+    Frame* frame = queue.front();
+    queue.pop();
+    if (leave_out) {
+        window_slow_until = std::chrono::steady_clock::now() + SLOW_WINDOW;
+        frame_cv.notify_all();
+    }
+    lock.unlock();
+    if (leave_out) {
+        DropFrame(frame);
+    }
 
     vk::Device device = instance.GetDevice();
     vk::Result result{};
@@ -303,6 +319,7 @@ void PresentWindow::Present(Frame* frame) {
         std::unique_lock lock{queue_mutex};
         present_queue.push(frame);
         frame_cv.notify_one();
+        free_cv.notify_one();
     });
     // The frame is not left to wait for the next frame's first draws, which would send it on.
     scheduler.DispatchWork();
@@ -336,9 +353,17 @@ void PresentWindow::PresentThread(std::stop_token token) {
             return;
         }
 
-        // Take the frame and notify anyone waiting
+        // Take the frame and notify anyone waiting. On a window known to be slow the newest is taken,
+        // so that what is shown is not always a full queue behind.
         Frame* frame = present_queue.front();
         present_queue.pop();
+        std::vector<Frame*> left_out;
+        const auto now = std::chrono::steady_clock::now();
+        while (now < window_slow_until && !present_queue.empty()) {
+            left_out.push_back(std::exchange(frame, present_queue.front()));
+            present_queue.pop();
+            window_slow_until = now + SLOW_WINDOW;
+        }
         frame_cv.notify_one();
 
         // By exchanging the lock ownership we take the swapchain lock
@@ -346,13 +371,20 @@ void PresentWindow::PresentThread(std::stop_token token) {
         // lock in WaitPresent is guaranteed to occur after here.
         std::exchange(lock, std::unique_lock{swapchain_mutex});
 
+        for (Frame* const older : left_out) {
+            DropFrame(older);
+            FreeFrame(older);
+        }
         CopyToSwapchain(frame);
-
-        // Free the frame for reuse
-        std::scoped_lock fl{free_mutex};
-        free_queue.push(frame);
-        free_cv.notify_one();
+        lock.unlock();
+        FreeFrame(frame);
     }
+}
+
+void PresentWindow::FreeFrame(Frame* frame) {
+    std::scoped_lock lock{queue_mutex};
+    free_queue.push(frame);
+    free_cv.notify_one();
 }
 
 void PresentWindow::ReleaseSwapchain() {

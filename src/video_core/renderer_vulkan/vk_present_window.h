@@ -3,10 +3,12 @@
 // Refer to the license.txt file included.
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
 #include <queue>
+#include <vector>
 #include "common/polyfill_thread.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 
@@ -93,8 +95,11 @@ private:
     /// Destroys the swapchain and its surface.
     void DestroySurface();
 
-    /// Takes a frame that has no window to go to: only its semaphore and fence are settled.
+    /// Takes a frame that is not shown: only its semaphore and fence are settled.
     void DropFrame(Frame* frame);
+
+    /// Gives a presented or dropped frame back for the next image.
+    void FreeFrame(Frame* frame);
 
     vk::RenderPass CreateRenderpass();
 
@@ -112,11 +117,11 @@ private:
     std::vector<Frame> swap_chain;
     std::queue<Frame*> free_queue;
     std::queue<Frame*> present_queue;
+    std::chrono::steady_clock::time_point window_slow_until{};
     std::condition_variable free_cv;
     std::condition_variable_any frame_cv;
     std::mutex swapchain_mutex;
     std::mutex queue_mutex;
-    std::mutex free_mutex;
     std::jthread present_thread;
     bool vsync_enabled{};
     bool blit_supported;
