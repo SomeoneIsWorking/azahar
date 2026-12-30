@@ -699,6 +699,8 @@ struct Values {
     // The custom texture pack's variant (variants/<name>/ in it) used over its own textures;
     // empty for none. Changing it reloads only the textures a variant replaces.
     std::string custom_texture_variant;
+    // Whether the files under pack/ in the pack's folder are used. The others always are.
+    bool custom_texture_pack{true};
     // Drawn after the screens, in order, whatever the layout.
     std::shared_ptr<const OverlayImage> overlay_image;
     std::vector<OverlayQuad> overlay_quads;

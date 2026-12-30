@@ -53,13 +53,17 @@ public:
     /// Saves the provided pixel data described by params to disk as png
     void DumpTexture(const SurfaceParams& params, u32 level, std::span<u8> data, u64 data_hash);
 
-    /// Returns the material assigned to the provided data hash, the selected variant's first
+    /// Returns the material assigned to the provided data hash: the selected variant's first, then
+    /// the player's pack's (pack/ in the folder) while it is on, then the others'.
     Material* GetMaterial(u64 data_hash);
 
     /// Selects the variants whose textures stand in for the pack's (variants/<name>/ in the
     /// pack), their names joined by '+', the first named first; empty for none. Returns whether
     /// any texture changed.
     bool SelectVariant(const std::string& name);
+
+    /// Turns the textures under pack/ on or off. Returns whether that changes any.
+    bool UsePack(bool on);
 
     /// True when some variant replaces the texture with this hash
     bool HasVariant(u64 data_hash) const;
@@ -94,6 +98,8 @@ private:
     std::unordered_map<u64, std::unique_ptr<Material>> material_map;
     std::unordered_map<std::string, std::unordered_map<u64, std::unique_ptr<Material>>>
         variant_maps;
+    std::unordered_map<u64, std::unique_ptr<Material>> pack_map;
+    bool use_pack{true};
     std::string variant;
     std::vector<std::string> selected;
     std::unordered_map<std::string, std::vector<u64>> path_to_hash_map;

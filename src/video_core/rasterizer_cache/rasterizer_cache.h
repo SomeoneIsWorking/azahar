@@ -128,6 +128,12 @@ void RasterizerCache<T>::TickFrame() {
         UnregisterAll();
     }
 
+    // A texture the pack replaces and one it does not are told apart by their contents alone, so a
+    // change of it drops them all.
+    if (custom_tex_manager.UsePack(Settings::values.custom_texture_pack)) {
+        UnregisterAll();
+    }
+
     if (custom_tex_manager.SelectVariant(Settings::values.custom_texture_variant)) {
         UnregisterVariantSurfaces();
     }

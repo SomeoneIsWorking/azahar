@@ -98,6 +98,8 @@ void CustomTexManager::FindCustomTextures() {
     const auto textures = GetTextures(title_id);
     const std::string variants_path = fmt::format(
         "{}textures/{:016X}/variants/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
+    const std::string pack_path =
+        fmt::format("{}textures/{:016X}/pack/", GetUserPath(FileUtil::UserPath::LoadDir), title_id);
     if (!ReadConfig(title_id)) {
         use_new_hash = false;
         skip_mipmap = true;
@@ -119,6 +121,8 @@ void CustomTexManager::FindCustomTextures() {
             const std::string_view rest =
                 std::string_view{file.physicalName}.substr(variants_path.size());
             map = &variant_maps[std::string{rest.substr(0, rest.find('/'))}];
+        } else if (file.physicalName.starts_with(pack_path)) {
+            map = &pack_map;
         }
         for (const u64 hash : texture->hashes) {
             auto& material = (*map)[hash];
@@ -227,21 +231,23 @@ void CustomTexManager::PreloadTextures(const std::atomic_bool& stop_run,
         (sys_mem / 2 < recommended_min_mem) ? (sys_mem / 2) : (sys_mem - recommended_min_mem);
 
     workers->QueueWork([&]() {
-        for (auto& [hash, material] : material_map) {
-            if (size_sum > max_mem) {
-                LOG_WARNING(Render, "Aborting texture preload due to insufficient memory");
-                return;
+        for (auto* const map : {&material_map, &pack_map}) {
+            for (auto& [hash, material] : *map) {
+                if (size_sum > max_mem) {
+                    LOG_WARNING(Render, "Aborting texture preload due to insufficient memory");
+                    return;
+                }
+                if (stop_run) {
+                    return;
+                }
+                material->LoadFromDisk(flip_png_files);
+                size_sum += material->size;
+                if (callback) {
+                    callback(VideoCore::LoadCallbackStage::Preload, preloaded,
+                             custom_textures.size(), "");
+                }
+                preloaded++;
             }
-            if (stop_run) {
-                return;
-            }
-            material->LoadFromDisk(flip_png_files);
-            size_sum += material->size;
-            if (callback) {
-                callback(VideoCore::LoadCallbackStage::Preload, preloaded, custom_textures.size(),
-                         "");
-            }
-            preloaded++;
         }
     });
     workers->WaitForRequests();
@@ -305,6 +311,11 @@ Material* CustomTexManager::GetMaterial(u64 data_hash) {
             }
         }
     }
+    if (use_pack) {
+        if (const auto it = pack_map.find(data_hash); it != pack_map.end()) {
+            return it->second.get();
+        }
+    }
     const auto it = material_map.find(data_hash);
     if (it == material_map.end()) {
         LOG_WARNING(Render, "Unable to find replacement for surface with hash {:016X}", data_hash);
@@ -330,6 +341,14 @@ bool CustomTexManager::SelectVariant(const std::string& name) {
     variant = name;
     selected = std::move(names);
     return changed;
+}
+
+bool CustomTexManager::UsePack(bool on) {
+    if (on == use_pack) {
+        return false;
+    }
+    use_pack = on;
+    return !pack_map.empty();
 }
 
 bool CustomTexManager::HasVariant(u64 data_hash) const {
