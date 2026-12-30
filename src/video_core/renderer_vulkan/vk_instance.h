@@ -89,8 +89,9 @@ public:
         return queue_family_index;
     }
 
+    /// The graphics queue's family, but on MoltenVK, whose present queue is one of its own.
     u32 GetPresentQueueFamilyIndex() const {
-        return queue_family_index;
+        return present_family_index;
     }
 
     vk::Queue GetGraphicsQueue() const {
@@ -329,6 +330,7 @@ protected:
     std::array<FormatTraits, 16> attrib_table;
     std::vector<std::string> available_extensions;
     u32 queue_family_index{0};
+    u32 present_family_index{0};
     bool triangle_fan_supported{true};
     bool image_view_reinterpretation{true};
     u32 min_vertex_stride_alignment{1};

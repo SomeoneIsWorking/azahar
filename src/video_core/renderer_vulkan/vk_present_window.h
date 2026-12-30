@@ -7,8 +7,8 @@
 #include <condition_variable>
 #include <functional>
 #include <mutex>
-#include <queue>
 #include <vector>
+#include <queue>
 #include "common/polyfill_thread.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 
@@ -92,6 +92,9 @@ private:
     /// Stops presenting for good and tells the frontend, once.
     void LoseDisplay();
 
+    /// Waits until the window's queues are done with what they were given.
+    void WaitQueues();
+
     /// Destroys the swapchain and its surface.
     void DestroySurface();
 
@@ -113,6 +116,8 @@ private:
     Swapchain swapchain;
     vk::CommandPool command_pool;
     vk::Queue graphics_queue;
+    /// Its own one on MoltenVK, else the graphics queue.
+    vk::Queue window_queue;
     vk::RenderPass present_renderpass;
     std::vector<Frame> swap_chain;
     std::queue<Frame*> free_queue;

@@ -118,8 +118,8 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
                   : vk::SurfaceKHR{}},
       swapchain{instance, emu_window.GetFramebufferLayout().width,
                 emu_window.GetFramebufferLayout().height, surface, low_refresh_rate_},
-      graphics_queue{instance.GetGraphicsQueue()}, present_renderpass{CreateRenderpass()},
-      vsync_enabled{Settings::values.use_vsync.GetValue()},
+      graphics_queue{instance.GetGraphicsQueue()}, window_queue{instance.GetPresentQueue()},
+      present_renderpass{CreateRenderpass()}, vsync_enabled{Settings::values.use_vsync.GetValue()},
       blit_supported{
           CanBlitToSwapchain(instance.GetPhysicalDevice(), swapchain.GetSurfaceFormat().format)},
       use_present_thread{Settings::values.async_presentation.GetValue()},
@@ -131,7 +131,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     const vk::CommandPoolCreateInfo pool_info = {
         .flags = vk::CommandPoolCreateFlagBits::eResetCommandBuffer |
                  vk::CommandPoolCreateFlagBits::eTransient,
-        .queueFamilyIndex = instance.GetGraphicsQueueFamilyIndex(),
+        .queueFamilyIndex = instance.GetPresentQueueFamilyIndex(),
     };
     command_pool = device.createCommandPool(pool_info);
 
@@ -199,6 +199,10 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
     }
 
     const vk::Format format = swapchain.GetSurfaceFormat().format;
+    // Drawn on the one queue, copied on the other.
+    const std::array families = {instance.GetGraphicsQueueFamilyIndex(),
+                                 instance.GetPresentQueueFamilyIndex()};
+    const bool shared = families[0] != families[1];
     const vk::ImageCreateInfo image_info = {
         .imageType = vk::ImageType::e2D,
         .format = format,
@@ -207,6 +211,9 @@ void PresentWindow::RecreateFrame(Frame* frame, u32 width, u32 height) {
         .arrayLayers = 1,
         .samples = vk::SampleCountFlagBits::e1,
         .usage = vk::ImageUsageFlagBits::eColorAttachment | vk::ImageUsageFlagBits::eTransferSrc,
+        .sharingMode = shared ? vk::SharingMode::eConcurrent : vk::SharingMode::eExclusive,
+        .queueFamilyIndexCount = shared ? static_cast<u32>(families.size()) : 0u,
+        .pQueueFamilyIndices = shared ? families.data() : nullptr,
     };
 
     const VmaAllocationCreateInfo alloc_info = {
@@ -265,8 +272,8 @@ Frame* PresentWindow::GetRenderFrame() {
     free_cv.wait(lock, [this] { return !free_queue.empty() || !present_queue.empty(); });
 
     // Take the frame from the queue. With none free the window shows fewer images a second than are
-    // made (a 50 Hz screen, a compositor's frame limit): the oldest one waiting is left out, so that
-    // the emulation keeps its speed.
+    // made (a 50 Hz screen, a compositor's frame limit): the oldest one waiting is left out, so
+    // that the emulation keeps its speed.
     const bool leave_out = free_queue.empty();
     auto& queue = leave_out ? present_queue : free_queue;
     Frame* frame = queue.front();
@@ -353,8 +360,8 @@ void PresentWindow::PresentThread(std::stop_token token) {
             return;
         }
 
-        // Take the frame and notify anyone waiting. On a window known to be slow the newest is taken,
-        // so that what is shown is not always a full queue behind.
+        // Take the frame and notify anyone waiting. On a window known to be slow the newest is
+        // taken, so that what is shown is not always a full queue behind.
         Frame* frame = present_queue.front();
         present_queue.pop();
         std::vector<Frame*> left_out;
@@ -405,11 +412,16 @@ void PresentWindow::NotifySurfaceChanged() {
     lost_window = nullptr;
 }
 
-void PresentWindow::DestroySurface() {
-    {
-        std::scoped_lock submit_lock{scheduler.submit_mutex};
-        graphics_queue.waitIdle();
+void PresentWindow::WaitQueues() {
+    std::scoped_lock submit_lock{scheduler.submit_mutex};
+    graphics_queue.waitIdle();
+    if (window_queue != graphics_queue) {
+        window_queue.waitIdle();
     }
+}
+
+void PresentWindow::DestroySurface() {
+    WaitQueues();
     swapchain.Destroy();
     if (surface) {
         instance.GetInstance().destroySurfaceKHR(surface);
@@ -452,8 +464,7 @@ bool PresentWindow::MakeSwapchain(const Frame* frame) {
             return false;
         }
     }
-    std::scoped_lock submit_lock{scheduler.submit_mutex};
-    graphics_queue.waitIdle();
+    WaitQueues();
     swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
     // On a desktop a surface lost as it is made has no display behind it; Android's window comes
     // and goes, and lost_window waits for the next.
@@ -598,10 +609,15 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     };
 
     {
-        std::scoped_lock submit_lock{scheduler.submit_mutex};
+        // The window's own queue is this thread's alone: a wait for a drawable in it holds up no
+        // other submission.
+        std::unique_lock submit_lock{scheduler.submit_mutex, std::defer_lock};
+        if (window_queue == graphics_queue) {
+            submit_lock.lock();
+        }
 
         try {
-            graphics_queue.submit(submit_info, frame->present_done);
+            window_queue.submit(submit_info, frame->present_done);
         } catch (vk::DeviceLostError& err) {
             LOG_CRITICAL(Render_Vulkan, "Device lost during present submit: {}", err.what());
             UNREACHABLE();

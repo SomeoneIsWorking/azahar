@@ -502,16 +502,35 @@ bool Instance::CreateDevice() {
 
     static constexpr std::array<f32, 1> queue_priorities = {1.0f};
 
-    const vk::DeviceQueueCreateInfo queue_info = {
-        .queueFamilyIndex = queue_family_index,
-        .queueCount = static_cast<u32>(queue_priorities.size()),
-        .pQueuePriorities = queue_priorities.data(),
+    present_family_index = queue_family_index;
+#ifdef __APPLE__
+    // MoltenVK waits for the window's next drawable inside the submission that draws to it. On a
+    // queue of its own that wait holds up neither the renderer's submissions nor the emulation.
+    for (u32 i = 0; i < family_properties.size(); ++i) {
+        if (i != queue_family_index &&
+            (family_properties[i].queueFlags & vk::QueueFlagBits::eGraphics)) {
+            present_family_index = i;
+            break;
+        }
+    }
+#endif
+
+    const auto queue_info_of = [](u32 family) {
+        return vk::DeviceQueueCreateInfo{
+            .queueFamilyIndex = family,
+            .queueCount = static_cast<u32>(queue_priorities.size()),
+            .pQueuePriorities = queue_priorities.data(),
+        };
+    };
+    const std::array queue_infos = {
+        queue_info_of(queue_family_index),
+        queue_info_of(present_family_index),
     };
 
     vk::StructureChain device_chain = {
         vk::DeviceCreateInfo{
-            .queueCreateInfoCount = 1u,
-            .pQueueCreateInfos = &queue_info,
+            .queueCreateInfoCount = present_family_index == queue_family_index ? 1u : 2u,
+            .pQueueCreateInfos = queue_infos.data(),
             .enabledExtensionCount = static_cast<u32>(enabled_extensions.size()),
             .ppEnabledExtensionNames = enabled_extensions.data(),
         },
@@ -643,7 +662,7 @@ bool Instance::CreateDevice() {
     VULKAN_HPP_DEFAULT_DISPATCHER.init(*device);
 
     graphics_queue = device->getQueue(queue_family_index, 0);
-    present_queue = device->getQueue(queue_family_index, 0);
+    present_queue = device->getQueue(present_family_index, 0);
 
     CreateAllocator();
     return true;
