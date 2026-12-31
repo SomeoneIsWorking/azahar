@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstring>
+#include <ctime>
 #include <boost/serialization/base_object.hpp>
 #include <boost/serialization/binary_object.hpp>
 #include "common/archives.h"
@@ -31,6 +32,26 @@ template void load_construct_data<iarchive>(iarchive& ar, SharedPage::Handler* t
 
 namespace SharedPage {
 
+// How far the local clock is ahead of UTC at a moment.
+static std::chrono::seconds LocalOffset(std::time_t at) {
+    const std::tm* local = std::localtime(&at);
+    if (local == nullptr) {
+        return {};
+    }
+    using namespace std::chrono;
+    const sys_days day = year(local->tm_year + 1900) / (local->tm_mon + 1) / local->tm_mday;
+    return day.time_since_epoch() + hours(local->tm_hour) + minutes(local->tm_min) +
+           seconds(local->tm_sec) - seconds(at);
+}
+
+// January 1st 2000 on the local clock, which the console's time is counted from.
+static std::time_t LocalEpoch2000() {
+    std::tm epoch_tm{};
+    epoch_tm.tm_mday = 1;
+    epoch_tm.tm_year = 100;
+    return std::mktime(&epoch_tm);
+}
+
 static std::chrono::seconds GetInitTime(u64 override_init_time) {
     if (override_init_time != 0) {
         // Override the clock init time with the one in the movie
@@ -40,11 +61,10 @@ static std::chrono::seconds GetInitTime(u64 override_init_time) {
     switch (Settings::values.init_clock.GetValue()) {
     case Settings::InitClock::SystemTime: {
         auto now = std::chrono::system_clock::now();
-        // If the system time is in daylight saving, we give an additional hour to console time
-        std::time_t now_time_t = std::chrono::system_clock::to_time_t(now);
-        std::tm* now_tm = std::localtime(&now_time_t);
-        if (now_tm && now_tm->tm_isdst > 0)
-            now = now + std::chrono::hours(1);
+        // The console's time is counted from the local epoch, so what the local clock has gained on
+        // UTC since then is added: daylight saving, or a time zone that has moved, as Turkey's has.
+        now = now + LocalOffset(std::chrono::system_clock::to_time_t(now)) -
+              LocalOffset(LocalEpoch2000());
 
         // add the offset
         s64 init_time_offset = Settings::values.init_time_offset.GetValue();
@@ -101,15 +121,7 @@ u64 Handler::GetSystemTimeSince2000() const {
 
     // 3DS system does't allow user to set a time before Jan 1 2000,
     // so we use it as an auxiliary epoch to calculate the console time.
-    std::tm epoch_tm;
-    epoch_tm.tm_sec = 0;
-    epoch_tm.tm_min = 0;
-    epoch_tm.tm_hour = 0;
-    epoch_tm.tm_mday = 1;
-    epoch_tm.tm_mon = 0;
-    epoch_tm.tm_year = 100;
-    epoch_tm.tm_isdst = 0;
-    s64 epoch = std::mktime(&epoch_tm) * 1000;
+    const s64 epoch = static_cast<s64>(LocalEpoch2000()) * 1000;
 
     // Only when system time is after 2000, we set it as 3DS system time
     if (now.count() > epoch) {
