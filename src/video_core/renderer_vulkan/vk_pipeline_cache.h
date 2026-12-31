@@ -7,6 +7,7 @@
 #include <atomic>
 #include <bitset>
 #include <chrono>
+#include <functional>
 
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
@@ -99,6 +100,13 @@ public:
         current_program_id = program_id;
     }
 
+    /// Called on the thread that records the draws where one waited for its pipeline long enough to
+    /// be seen.
+    using WaitCallback = std::function<void(std::chrono::steady_clock::duration)>;
+    void OnWait(WaitCallback callback) {
+        on_wait = std::move(callback);
+    }
+
     void SetAccurateMul(bool _accurate_mul) {
         profile.enable_accurate_mul = _accurate_mul;
     }
@@ -157,6 +165,7 @@ private:
 
     Pica::Shader::Profile profile{};
     vk::UniquePipelineCache driver_pipeline_cache;
+    WaitCallback on_wait;
     bool pipelines_unsaved{}; ///< Pipelines were built that the stored driver cache may lack.
     std::chrono::steady_clock::time_point last_pipeline{};
     std::chrono::steady_clock::time_point first_unsaved{};

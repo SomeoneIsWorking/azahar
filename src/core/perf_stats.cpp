@@ -160,28 +160,31 @@ void PerfStats::AddWindowPresent(bool in_between) {
 
     const auto now = Clock::now();
     phases.processor = ThreadProcessorTime();
+    phases.pipelines = pipeline_wait;
     if (last_present != Clock::time_point{}) {
         const auto interval = now - last_present;
         const double vblanks = duration_cast<DoubleSecs>(interval).count() / FRAME_LENGTH;
         late_presents += vblanks > 1.5 ? 1 : 0;
-        longest_present_interval = std::max(longest_present_interval, interval);
+        const Phases spent = phases - phases_at_present;
+        if (interval > longest_present_interval) {
+            longest_present_interval = interval;
+            longest_present = spent;
+        }
         if (vblanks > 2.0) {
             very_late_presents += 1;
-            const auto ms = [](Clock::duration spent) {
-                return std::chrono::duration<double, std::milli>(spent).count();
+            const auto ms = [](Clock::duration time) {
+                return std::chrono::duration<double, std::milli>(time).count();
             };
             // Each of the first three holds the next: a service call is an SVC, and the GPU's work
             // an IPC.
             LOG_INFO(Core,
                      "A late frame: {:.1f} ms after the one before, {:.1f} of processor time; "
                      "{:.1f} in the frame limiter, {:.1f} in the in-between, {:.1f} in system "
-                     "calls, {:.1f} in services, {:.1f} in drawing, {:.1f} in presenting",
-                     ms(interval), ms(phases.processor - phases_at_present.processor),
-                     ms(phases.limiter - phases_at_present.limiter),
-                     ms(phases.replay - phases_at_present.replay),
-                     ms(phases.svc - phases_at_present.svc), ms(phases.ipc - phases_at_present.ipc),
-                     ms(phases.gpu - phases_at_present.gpu),
-                     ms(phases.swap - phases_at_present.swap));
+                     "calls, {:.1f} in services, {:.1f} in drawing, {:.1f} in presenting; draws "
+                     "waited {:.1f} for pipelines",
+                     ms(interval), ms(spent.processor), ms(spent.limiter), ms(spent.replay),
+                     ms(spent.svc), ms(spent.ipc), ms(spent.gpu), ms(spent.swap),
+                     ms(spent.pipelines));
         }
     }
     last_present = now;
@@ -217,6 +220,14 @@ void PerfStats::AddReplay(Clock::duration spent) {
     phases.replay += spent;
 }
 
+void PerfStats::AddPipelineWait(Clock::duration spent) {
+    std::scoped_lock lock{object_mutex};
+
+    pipeline_wait += spent;
+    pipeline_waits += 1;
+    longest_pipeline_wait = std::max(longest_pipeline_wait, spent);
+}
+
 double PerfStats::GetMeanFrametime() const {
     std::scoped_lock lock{object_mutex};
 
@@ -246,6 +257,9 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     last_stats.very_late_presents = very_late_presents;
     last_stats.longest_present_interval =
         duration_cast<DoubleSecs>(longest_present_interval).count();
+    last_stats.longest_present = longest_present;
+    last_stats.pipeline_waits = pipeline_waits;
+    last_stats.longest_pipeline_wait = duration_cast<DoubleSecs>(longest_pipeline_wait).count();
     last_stats.late_shown = late_shown;
     last_stats.very_late_shown = very_late_shown;
     last_stats.longest_shown_interval = duration_cast<DoubleSecs>(longest_shown_interval).count();
@@ -296,6 +310,9 @@ PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_
     late_presents = 0;
     very_late_presents = 0;
     longest_present_interval = Clock::duration::zero();
+    longest_present = {};
+    pipeline_waits = 0;
+    longest_pipeline_wait = Clock::duration::zero();
     late_shown = 0;
     very_late_shown = 0;
     longest_shown_interval = Clock::duration::zero();

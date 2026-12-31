@@ -50,6 +50,30 @@ public:
         }
     };
 
+    /// Cumulative durations of the phases the emulation thread's time is told apart by
+    struct Phases {
+        Clock::duration svc = Clock::duration::zero();
+        Clock::duration ipc = Clock::duration::zero();
+        Clock::duration gpu = Clock::duration::zero();
+        Clock::duration swap = Clock::duration::zero();
+        Clock::duration limiter = Clock::duration::zero();
+        Clock::duration replay = Clock::duration::zero();
+        /// The thread's own processor time: the rest it waited, or another program had the core
+        Clock::duration processor = Clock::duration::zero();
+        /// Draws waiting for a pipeline to be built, on the thread that records them
+        Clock::duration pipelines = Clock::duration::zero();
+
+        Phases operator-(const Phases& other) const {
+            return {svc - other.svc,
+                    ipc - other.ipc,
+                    gpu - other.gpu,
+                    swap - other.swap,
+                    limiter - other.limiter,
+                    replay - other.replay,
+                    processor - other.processor,
+                    pipelines - other.pipelines};
+        }
+    };
     struct Results {
         /// System FPS (LCD VBlanks) in Hz
         double system_fps;
@@ -64,6 +88,12 @@ public:
         u32 very_late_presents;
         /// Longest walltime in seconds between two presents to the main window
         double longest_present_interval;
+        /// What that one's time went to
+        Phases longest_present;
+        /// Draws that waited for their pipeline long enough to be seen, and the longest such wait
+        /// in seconds
+        u32 pipeline_waits;
+        double longest_pipeline_wait;
         /// The same of the images as the window system took them, after any queue before it
         u32 late_shown;
         u32 very_late_shown;
@@ -108,6 +138,8 @@ public:
     /// The emulation thread waited for the frame limiter, or made a section replay's in-between.
     void AddLimiterWait(Clock::duration spent);
     void AddReplay(Clock::duration spent);
+    /// A draw waited for its pipeline to be built. Called on the thread that records the draws.
+    void AddPipelineWait(Clock::duration spent);
 
     Results GetAndResetStats(std::chrono::microseconds current_system_time_us);
 
@@ -173,21 +205,15 @@ private:
     u32 late_presents = 0;
     u32 very_late_presents = 0;
     Clock::duration longest_present_interval = Clock::duration::zero();
+    Phases longest_present;
+    u32 pipeline_waits = 0;
+    Clock::duration longest_pipeline_wait = Clock::duration::zero();
+    /// Since the game started, as phases
+    Clock::duration pipeline_wait = Clock::duration::zero();
     u32 late_shown = 0;
     u32 very_late_shown = 0;
     Clock::duration longest_shown_interval = Clock::duration::zero();
 
-    /// Cumulative durations of the phases the emulation thread's time is told apart by
-    struct Phases {
-        Clock::duration svc = Clock::duration::zero();
-        Clock::duration ipc = Clock::duration::zero();
-        Clock::duration gpu = Clock::duration::zero();
-        Clock::duration swap = Clock::duration::zero();
-        Clock::duration limiter = Clock::duration::zero();
-        Clock::duration replay = Clock::duration::zero();
-        /// The thread's own processor time: the rest it waited, or another program had the core
-        Clock::duration processor = Clock::duration::zero();
-    };
     /// Since the game started, never reset, and as they were at the last present
     Phases phases;
     Phases phases_at_present;

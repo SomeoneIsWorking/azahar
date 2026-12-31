@@ -142,6 +142,9 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
                                          main_present_window.ImageCount()},
       present_heap{instance, scheduler.GetMasterSemaphore(), PRESENT_BINDINGS, 32} {
     main_present_window.OnShown([this] { this->system.perf_stats->AddWindowShown(); });
+    rasterizer.OnPipelineWait([this](std::chrono::steady_clock::duration waited) {
+        this->system.perf_stats->AddPipelineWait(waited);
+    });
     CompileShaders();
     BuildLayouts();
     BuildPipelines();

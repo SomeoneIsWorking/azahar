@@ -46,6 +46,11 @@ public:
     ~RasterizerVulkan() override;
 
     void TickFrame();
+
+    void OnPipelineWait(PipelineCache::WaitCallback callback) {
+        pipeline_cache.OnWait(std::move(callback));
+    }
+
     void LoadDefaultDiskResources(const std::atomic_bool& stop_loading,
                                   const VideoCore::DiskResourceLoadCallback& callback) override;
 
@@ -89,8 +94,6 @@ private:
 
     /// Syncs all utility textures in the fragment shader.
     void SyncUtilityTextures(const Framebuffer* framebuffer);
-
-
 
     /// Binds the PICA shadow cube required for shadow mapping
     void BindShadowCube(const Pica::TexturingRegs::FullTextureConfig& texture,

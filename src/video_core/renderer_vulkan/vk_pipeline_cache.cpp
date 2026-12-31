@@ -349,6 +349,9 @@ void PipelineCache::FinishPipeline(GraphicsPipeline& pipeline) {
     pipeline.Finish();
     const auto waited = std::chrono::steady_clock::now() - start;
     if (waited >= SEEN) {
+        if (on_wait) {
+            on_wait(waited);
+        }
         LOG_INFO(Render_Vulkan, "A draw waited {} ms for its pipeline",
                  std::chrono::duration_cast<std::chrono::milliseconds>(waited).count());
     }
