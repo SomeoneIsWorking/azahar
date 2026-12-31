@@ -92,9 +92,9 @@ public:
         return true;
     }
 
+    // Takes no lock: a waiter asks while it holds its own mutex, which a stop's callback takes.
     bool stop_requested() const {
-        unique_lock lk{m_lock};
-        return m_stop_requested;
+        return m_stop_requested.load();
     }
 
     stop_state_callback insert_callback(function<void()> f) {
@@ -124,7 +124,7 @@ private:
     mutable recursive_mutex m_lock;
     map<stop_state_callback, function<void()>> m_callbacks;
     stop_state_callback m_next_callback{0};
-    bool m_stop_requested{false};
+    atomic<bool> m_stop_requested{false};
 };
 
 } // namespace polyfill
@@ -340,12 +340,22 @@ namespace Common {
 
 template <typename Condvar, typename Lock, typename Pred>
 void CondvarWait(Condvar& cv, Lock& lock, std::stop_token token, Pred pred) {
-    if (token.stop_requested()) {
-        return;
+    while (!token.stop_requested() && !pred()) {
+        // The stop's callback takes the waiter's mutex before it notifies. Without it, a stop between
+        // the waiter's last look and its sleep would wake nobody, and the thread would never end.
+        // The callback is made and removed with the mutex free, as a stop runs it under its own lock.
+        lock.unlock();
+        {
+            std::stop_callback callback(token, [&] {
+                { std::scoped_lock waiting{*lock.mutex()}; }
+                cv.notify_all();
+            });
+            lock.lock();
+            cv.wait(lock, [&] { return token.stop_requested() || pred(); });
+            lock.unlock();
+        }
+        lock.lock();
     }
-
-    std::stop_callback callback(token, [&] { cv.notify_all(); });
-    cv.wait(lock, [&] { return pred() || token.stop_requested(); });
 }
 
 template <typename Rep, typename Period>
