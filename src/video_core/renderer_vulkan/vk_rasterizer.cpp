@@ -76,7 +76,11 @@ RasterizerVulkan::RasterizerVulkan(Memory::MemorySystem& memory, Pica::PicaCore&
                      TextureBufferSize(instance)},
       texture_lf_buffer{instance, scheduler, vk::BufferUsageFlagBits::eUniformTexelBuffer,
                         TextureBufferSize(instance)},
-      async_shaders{Settings::values.async_shader_compilation.GetValue()} {
+      // A phone's driver takes a tenth of a second and more for a pipeline and builds one at a
+      // time: what a scene shows first would stop the game for seconds. It comes a moment later
+      // instead.
+      async_shaders{Settings::values.async_shader_compilation.GetValue() ||
+                    instance.IsMobileDriver()} {
 
     vertex_buffers.fill(stream_buffer.Handle());
 

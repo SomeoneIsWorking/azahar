@@ -280,10 +280,15 @@ public:
         return min_imported_host_pointer_alignment;
     }
 
-    /// Returns true if commands should be flushed at the end of each major renderpass
-    bool ShouldFlush() const {
+    /// Whether it is the driver of a phone's or tablet's graphics
+    bool IsMobileDriver() const {
         return driver_id == vk::DriverIdKHR::eArmProprietary ||
                driver_id == vk::DriverIdKHR::eQualcommProprietary;
+    }
+
+    /// Returns true if commands should be flushed at the end of each major renderpass
+    bool ShouldFlush() const {
+        return IsMobileDriver();
     }
 
 protected:
