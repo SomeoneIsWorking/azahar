@@ -117,6 +117,9 @@ private:
     /// have settled. An app may be ended without being closed, as Android does.
     void SaveNewPipelines();
 
+    /// Has SaveNewPipelines store the driver's cache in a while
+    void NotePipelineBuilt();
+
     /// Waits for a pipeline a draw needs, and logs a wait long enough to be seen
     void FinishPipeline(GraphicsPipeline& pipeline);
 
@@ -160,7 +163,7 @@ private:
     std::atomic_bool saving_pipelines{};
     vk::UniquePipelineLayout pipeline_layout;
     std::size_t num_worker_threads;
-    Common::ThreadWorker pipeline_workers;
+    PipelineBuilders pipeline_builders;
     Common::ThreadWorker shader_workers;
     PipelineInfo current_info{};
     GraphicsPipeline* current_pipeline{};

@@ -4,8 +4,10 @@
 
 #pragma once
 
+#include <map>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <unordered_set>
 #include <tsl/robin_map.h>
 
@@ -346,6 +348,15 @@ private:
     u64 title_id;
 
     std::unordered_map<u64, Shader> programmable_vertex_cache;
+    /// The bool uniforms' values as far as the vertex program asks for them, the others 0.
+    u16 UsedBools(const Pica::Shader::Generator::PicaVSConfigState& state,
+                  const Pica::ShaderSetup& setup);
+
+    using BoolsKey = std::tuple<u64, u32, u16>; ///< Program hash, main offset, the values.
+    std::map<BoolsKey, u16> used_bools;
+    std::optional<BoolsKey> last_bools_key;
+    u16 last_bools{};
+
     std::unordered_map<u64, Shader*> programmable_vertex_map;
     std::unordered_set<u64> known_vertex_programs;
 

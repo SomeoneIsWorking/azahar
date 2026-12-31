@@ -85,7 +85,10 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
     : instance{instance_}, scheduler{scheduler_}, renderpass_cache{renderpass_cache_},
       update_queue{update_queue_},
       num_worker_threads{std::max(std::thread::hardware_concurrency(), 2U) / 2},
-      pipeline_workers{num_worker_threads, "Pipeline workers"},
+      // More threads gain nothing with a driver that builds one at a time.
+      pipeline_builders{
+          num_worker_threads,
+          instance.GetDriverID() == vk::DriverIdKHR::eQualcommProprietary ? 1 : num_worker_threads},
       shader_workers{num_worker_threads, "Shader workers"},
       descriptor_heaps{
           DescriptorHeap{instance, scheduler.GetMasterSemaphore(), BUFFER_BINDINGS, 32},
@@ -148,7 +151,7 @@ void PipelineCache::BuildLayout() {
 }
 
 PipelineCache::~PipelineCache() {
-    pipeline_workers.WaitForRequests();
+    pipeline_builders.Leave();
     shader_workers.WaitForRequests();
     SaveDriverPipelineDiskCache();
 }
@@ -182,7 +185,7 @@ void PipelineCache::SwitchCache(u64 title_id, const std::atomic_bool& stop_loadi
     LOG_INFO(Render_Vulkan, "Switching pipeline cache to title_id={:016X}", title_id);
 
     // Save current driver cache, update program ID and load the new driver cache
-    pipeline_workers.WaitForRequests();
+    pipeline_builders.WaitForRequests();
     SaveDriverPipelineDiskCache();
     SetProgramID(title_id);
     LoadDriverPipelineDiskCache(stop_loading, nullptr);
@@ -308,6 +311,9 @@ void PipelineCache::SaveDriverPipelineDiskCache() {
 
 void PipelineCache::SaveNewPipelines() {
     using namespace std::chrono_literals;
+    if (pipeline_builders.TakeKnownBuilt()) {
+        NotePipelineBuilt();
+    }
     if (!pipelines_unsaved || saving_pipelines) {
         return;
     }
@@ -320,10 +326,18 @@ void PipelineCache::SaveNewPipelines() {
     LOG_INFO(Render_Vulkan, "Storing the driver's pipeline cache");
     pipelines_unsaved = false;
     saving_pipelines = true;
-    pipeline_workers.QueueWork([this] {
+    pipeline_builders.QueueNeeded([this] {
         SaveDriverPipelineDiskCache();
         saving_pipelines = false;
     });
+}
+
+void PipelineCache::NotePipelineBuilt() {
+    last_pipeline = std::chrono::steady_clock::now();
+    if (!pipelines_unsaved) {
+        first_unsaved = last_pipeline;
+    }
+    pipelines_unsaved = true;
 }
 
 void PipelineCache::FinishPipeline(GraphicsPipeline& pipeline) {
@@ -417,11 +431,7 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
 
     GraphicsPipeline* const pipeline = curr_disk_cache->GetPipeline(info);
     if (!pipeline->IsDone()) {
-        last_pipeline = std::chrono::steady_clock::now();
-        if (!pipelines_unsaved) {
-            first_unsaved = last_pipeline;
-        }
-        pipelines_unsaved = true;
+        NotePipelineBuilt();
         if (!pipeline->TryBuild(wait_built)) {
             return false;
         }

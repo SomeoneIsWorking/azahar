@@ -6,11 +6,13 @@
 
 #include "common/hash.h"
 #include "common/thread_worker.h"
+#include "common/unique_function.h"
 #include "video_core/lawn.h"
 #include "video_core/pica/regs_pipeline.h"
 #include "video_core/pica/regs_rasterizer.h"
 #include "video_core/rasterizer_cache/pixel_format.h"
 #include "video_core/renderer_vulkan/vk_common.h"
+#include "video_core/shader/generator/shader_gen.h"
 
 #define LAYOUT_HASH static_cast<u64>(sizeof(T)), static_cast<u64>(alignof(T))
 #define FIELD_HASH(x) static_cast<u64>(offsetof(T, x)), static_cast<u64>(sizeof(x))
@@ -48,6 +50,77 @@ namespace Vulkan {
 
 class Instance;
 class RenderManager;
+
+/**
+ * The threads that build pipelines. Those draws need go before those only known from earlier
+ * sessions: a driver may build one at a time whatever thread asks (Adreno), and a draw would wait
+ * for the others as well.
+ */
+class PipelineBuilders {
+public:
+    PipelineBuilders(std::size_t num_needed, std::size_t num_known)
+        : needed_workers{num_needed, "Pipeline workers"},
+          known_workers{num_known, "Known pipelines"} {}
+
+    /// Held while a draw needs a pipeline that is not built yet.
+    class Need {
+    public:
+        explicit Need(PipelineBuilders& builders_) : builders{&builders_} {
+            ++builders->needed;
+        }
+        Need(Need&& other) noexcept : builders{std::exchange(other.builders, nullptr)} {}
+        Need& operator=(Need&&) = delete;
+        ~Need() {
+            if (builders && --builders->needed == 0) {
+                builders->needed.notify_all();
+            }
+        }
+
+    private:
+        PipelineBuilders* builders;
+    };
+
+    /// Queues the build of a pipeline a draw needs, or other work as pressing.
+    void QueueNeeded(Common::UniqueFunction<void> work) {
+        needed_workers.QueueWork(std::move(work));
+    }
+
+    /// Queues the build of a pipeline known from an earlier session.
+    void QueueKnown(Common::UniqueFunction<void> work) {
+        known_workers.QueueWork([this, work = std::move(work)]() mutable {
+            for (u32 now = needed; now != 0 && !leaving; now = needed) {
+                needed.wait(now);
+            }
+            if (!leaving) {
+                work();
+                known_built = true;
+            }
+        });
+    }
+
+    void WaitForRequests() {
+        needed_workers.WaitForRequests();
+        known_workers.WaitForRequests();
+    }
+
+    /// Drops the known pipelines still queued and waits for the rest.
+    void Leave() {
+        leaving = true;
+        WaitForRequests();
+    }
+
+    /// Whether known pipelines were built since the last call.
+    bool TakeKnownBuilt() {
+        return known_built.exchange(false);
+    }
+
+private:
+    std::atomic<u32> needed{};
+    std::atomic_bool leaving{};
+    std::atomic_bool known_built{};
+    Common::ThreadWorker needed_workers;
+    Common::ThreadWorker known_workers;
+};
 
 constexpr u32 MAX_SHADER_STAGES = 3;
 constexpr u32 MAX_VERTEX_ATTRIBUTES = 16;
@@ -215,8 +288,7 @@ struct VertexLayout {
 
                                    // fields
                                    FIELD_HASH(binding_count), FIELD_HASH(attribute_count),
-                                   FIELD_HASH(lawn),
-                                   FIELD_HASH(bindings), FIELD_HASH(attributes),
+                                   FIELD_HASH(lawn), FIELD_HASH(bindings), FIELD_HASH(attributes),
 
                                    // nested layout
                                    VertexBinding::StructHash(), VertexAttribute::StructHash());
@@ -264,6 +336,9 @@ struct StaticPipelineInfo {
 
             // layout
             LAYOUT_HASH,
+
+            // what a vertex shader's id is made from
+            Pica::Shader::Generator::PicaVSConfigState::StructHash(),
 
             // fields
             FIELD_HASH(shader_ids), FIELD_HASH(blending), FIELD_HASH(attachments),
@@ -328,10 +403,15 @@ public:
     explicit GraphicsPipeline(const Instance& instance, RenderManager& renderpass_cache,
                               const PipelineInfo& info, vk::PipelineCache pipeline_cache,
                               vk::PipelineLayout layout, std::array<Shader*, 3> stages,
-                              Common::ThreadWorker* worker);
+                              PipelineBuilders& builders);
     ~GraphicsPipeline();
 
+    /// Has the pipeline built for a draw. Returns whether the draw can go on: at once or, with
+    /// `wait_built`, once Finish has returned.
     bool TryBuild(bool wait_built);
+
+    /// Queues the build of a pipeline known from an earlier session, unless the driver has it.
+    void Prepare();
 
     /// Returns once the pipeline is built. One no worker has begun is built here, so a draw does
     /// not wait for the pipelines queued before its own.
@@ -346,7 +426,7 @@ public:
 private:
     const Instance& instance;
     RenderManager& renderpass_cache;
-    Common::ThreadWorker* worker;
+    PipelineBuilders& builders;
 
     vk::UniquePipeline pipeline;
     vk::PipelineLayout pipeline_layout;
@@ -354,7 +434,14 @@ private:
 
     PipelineInfo info;
     std::array<Shader*, 3> stages;
-    bool is_pending{};
+    /// Whether the driver has it already, and it is now built.
+    bool TakeFromDriver();
+
+    /// Whether every shader is compiled.
+    bool ShadersDone() const;
+
+    bool is_needed{};         ///< Queued for a draw.
+    bool is_prepared{};       ///< Queued as known.
     std::atomic_flag claimed; ///< Set by the thread that builds a queued pipeline.
 };
 

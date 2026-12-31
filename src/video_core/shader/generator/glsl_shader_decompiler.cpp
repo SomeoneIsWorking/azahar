@@ -54,11 +54,12 @@ struct Subroutine {
     }
 };
 
-/// Analyzes shader code and produces a set of subroutines.
+/// Analyzes shader code and produces a set of subroutines. With `bools`, only of the code that runs
+/// for those values of the bool uniforms.
 class ControlFlowAnalyzer {
 public:
-    ControlFlowAnalyzer(const ProgramCode& program_code, u32 main_offset)
-        : program_code(program_code) {
+    ControlFlowAnalyzer(const ProgramCode& program_code, u32 main_offset, std::optional<u32> bools)
+        : program_code(program_code), bools(bools) {
 
         // Recursively finds all subroutines.
         const Subroutine& program_main = AddSubroutine(main_offset, PROGRAM_END);
@@ -70,8 +71,24 @@ public:
         return std::move(subroutines);
     }
 
+    /// The bool uniforms the code asked for.
+    u32 AskedBools() const {
+        return asked;
+    }
+
 private:
+    /// Whether the bool uniform is `wanted`, where the values are given.
+    std::optional<bool> Holds(u32 index, bool wanted) {
+        if (!bools) {
+            return std::nullopt;
+        }
+        asked |= 1u << index;
+        return ((*bools >> index) & 1u) == static_cast<u32>(wanted);
+    }
+
     const ProgramCode& program_code;
+    const std::optional<u32> bools;
+    u32 asked = 0;
     std::set<Subroutine> subroutines;
     std::map<std::pair<u32, u32>, ExitMethod> exit_method_map;
 
@@ -138,6 +155,17 @@ private:
             }
             case OpCode::Id::JMPC:
             case OpCode::Id::JMPU: {
+                if (instr.opcode.Value() == OpCode::Id::JMPU) {
+                    const auto taken = Holds(instr.flow_control.bool_uniform_id,
+                                             (instr.flow_control.num_instructions & 1) == 0);
+                    if (taken && !*taken) {
+                        break;
+                    }
+                    if (taken) {
+                        labels.insert(instr.flow_control.dest_offset);
+                        return exit_method = Scan(instr.flow_control.dest_offset, end, labels);
+                    }
+                }
                 labels.insert(instr.flow_control.dest_offset);
                 ExitMethod no_jmp = Scan(offset + 1, end, labels);
                 ExitMethod jmp = Scan(instr.flow_control.dest_offset, end, labels);
@@ -161,15 +189,44 @@ private:
             }
             case OpCode::Id::CALLC:
             case OpCode::Id::CALLU: {
+                std::optional<bool> taken;
+                if (instr.opcode.Value() == OpCode::Id::CALLU) {
+                    taken = Holds(instr.flow_control.bool_uniform_id, true);
+                }
+                if (taken && !*taken) {
+                    break;
+                }
                 auto& call = AddSubroutine(instr.flow_control.dest_offset,
                                            instr.flow_control.dest_offset +
                                                instr.flow_control.num_instructions);
+                if (taken) {
+                    if (call.exit_method == ExitMethod::AlwaysEnd)
+                        return exit_method = ExitMethod::AlwaysEnd;
+                    ExitMethod after_call = Scan(offset + 1, end, labels);
+                    return exit_method = SeriesExit(call.exit_method, after_call);
+                }
                 ExitMethod after_call = Scan(offset + 1, end, labels);
                 return exit_method = SeriesExit(
                            ParallelExit(call.exit_method, ExitMethod::AlwaysReturn), after_call);
             }
             case OpCode::Id::IFU:
             case OpCode::Id::IFC: {
+                if (instr.opcode.Value() == OpCode::Id::IFU) {
+                    if (const auto taken = Holds(instr.flow_control.bool_uniform_id, true)) {
+                        const u32 else_offset = instr.flow_control.dest_offset;
+                        const u32 endif_offset = else_offset + instr.flow_control.num_instructions;
+                        ExitMethod method = ExitMethod::AlwaysReturn;
+                        if (*taken) {
+                            method = AddSubroutine(offset + 1, else_offset).exit_method;
+                        } else if (endif_offset != else_offset) {
+                            method = AddSubroutine(else_offset, endif_offset).exit_method;
+                        }
+                        if (method == ExitMethod::AlwaysEnd)
+                            return exit_method = ExitMethod::AlwaysEnd;
+                        ExitMethod after = Scan(endif_offset, end, labels);
+                        return exit_method = SeriesExit(method, after);
+                    }
+                }
                 auto& if_sub = AddSubroutine(offset + 1, instr.flow_control.dest_offset);
                 ExitMethod else_method;
                 if (instr.flow_control.num_instructions != 0) {
@@ -267,10 +324,10 @@ public:
     GLSLGenerator(const std::set<Subroutine>& subroutines, const ProgramCode& program_code,
                   const SwizzleData& swizzle_data, u32 main_offset,
                   const RegGetter& inputreg_getter, const RegGetter& outputreg_getter,
-                  bool sanitize_mul)
+                  bool sanitize_mul, std::optional<u32> bools)
         : subroutines(subroutines), program_code(program_code), swizzle_data(swizzle_data),
           main_offset(main_offset), inputreg_getter(inputreg_getter),
-          outputreg_getter(outputreg_getter), sanitize_mul(sanitize_mul) {
+          outputreg_getter(outputreg_getter), sanitize_mul(sanitize_mul), bools(bools) {
 
         Generate();
     }
@@ -355,6 +412,14 @@ private:
             UNREACHABLE();
             return "";
         }
+    }
+
+    /// Whether the bool uniform is `wanted`, where the values are given.
+    std::optional<bool> Holds(u32 index, bool wanted) const {
+        if (!bools) {
+            return std::nullopt;
+        }
+        return ((*bools >> index) & 1u) == static_cast<u32>(wanted);
     }
 
     /// Generates code representing a bool uniform
@@ -673,6 +738,16 @@ private:
                     condition = EvaluateCondition(instr.flow_control);
                 } else {
                     const bool invert_test = instr.flow_control.num_instructions & 1;
+                    if (const auto taken =
+                            Holds(instr.flow_control.bool_uniform_id, !invert_test)) {
+                        if (*taken) {
+                            shader.AddLine("{{ jmp_to = {}u; break; }}",
+                                           instr.flow_control.dest_offset.Value());
+                            // What follows up to the next label never runs.
+                            offset = PROGRAM_END - 1;
+                        }
+                        break;
+                    }
                     condition = GetUniformBool(instr.flow_control.bool_uniform_id, invert_test);
                 }
 
@@ -693,7 +768,13 @@ private:
                 if (instr.opcode.Value() == OpCode::Id::CALLC) {
                     condition = EvaluateCondition(instr.flow_control);
                 } else if (instr.opcode.Value() == OpCode::Id::CALLU) {
-                    condition = GetUniformBool(instr.flow_control.bool_uniform_id);
+                    const auto taken = Holds(instr.flow_control.bool_uniform_id, true);
+                    if (taken && !*taken) {
+                        break;
+                    }
+                    if (!taken) {
+                        condition = GetUniformBool(instr.flow_control.bool_uniform_id);
+                    }
                 }
 
                 if (condition.empty()) {
@@ -708,8 +789,7 @@ private:
                                                    instr.flow_control.num_instructions);
 
                 CallSubroutine(call_sub);
-                if (instr.opcode.Value() == OpCode::Id::CALL &&
-                    call_sub.exit_method == ExitMethod::AlwaysEnd) {
+                if (condition.empty() && call_sub.exit_method == ExitMethod::AlwaysEnd) {
                     offset = PROGRAM_END - 1;
                 }
 
@@ -724,6 +804,27 @@ private:
 
             case OpCode::Id::IFC:
             case OpCode::Id::IFU: {
+                if (instr.opcode.Value() == OpCode::Id::IFU) {
+                    if (const auto taken = Holds(instr.flow_control.bool_uniform_id, true)) {
+                        const u32 middle = instr.flow_control.dest_offset;
+                        const u32 past = middle + instr.flow_control.num_instructions;
+                        const u32 from = *taken ? offset + 1 : middle;
+                        const u32 to = *taken ? middle : past;
+                        offset = past - 1;
+                        if (*taken || from != to) {
+                            const auto& sub = GetSubroutine(from, to);
+                            shader.AddLine("{{");
+                            ++shader.scope;
+                            CallSubroutine(sub);
+                            --shader.scope;
+                            shader.AddLine("}}");
+                            if (sub.exit_method == ExitMethod::AlwaysEnd) {
+                                offset = PROGRAM_END - 1;
+                            }
+                        }
+                        break;
+                    }
+                }
                 std::string condition;
                 if (instr.opcode.Value() == OpCode::Id::IFC) {
                     condition = EvaluateCondition(instr.flow_control);
@@ -924,18 +1025,29 @@ private:
     const RegGetter& inputreg_getter;
     const RegGetter& outputreg_getter;
     const bool sanitize_mul;
+    const std::optional<u32> bools;
 
     ShaderWriter shader;
 };
 
+u32 AskedBools(const ProgramCode& program_code, u32 main_offset, u32 bools) {
+    try {
+        return ControlFlowAnalyzer(program_code, main_offset, bools).AskedBools();
+    } catch (const DecompileFail&) {
+        // DecompileProgram fails on it too, and says so.
+        return 0;
+    }
+}
+
 std::string DecompileProgram(const ProgramCode& program_code, const SwizzleData& swizzle_data,
                              u32 main_offset, const RegGetter& inputreg_getter,
-                             const RegGetter& outputreg_getter, bool sanitize_mul) {
+                             const RegGetter& outputreg_getter, bool sanitize_mul,
+                             std::optional<u32> bools) {
 
     try {
-        auto subroutines = ControlFlowAnalyzer(program_code, main_offset).MoveSubroutines();
+        auto subroutines = ControlFlowAnalyzer(program_code, main_offset, bools).MoveSubroutines();
         GLSLGenerator generator(subroutines, program_code, swizzle_data, main_offset,
-                                inputreg_getter, outputreg_getter, sanitize_mul);
+                                inputreg_getter, outputreg_getter, sanitize_mul, bools);
         return generator.MoveShaderCode();
     } catch (const DecompileFail& exception) {
         LOG_INFO(HW_GPU, "Shader decompilation failed: {}", exception.what());

@@ -105,6 +105,10 @@ struct PicaVSConfigState {
     u64 program_hash;
     u64 swizzle_hash;
     u32 main_offset;
+    // The bool uniforms' values the program is compiled for, where they are known: those it asks
+    // for with them, the others 0 (GLSL::AskedBools).
+    u16 bools;
+    u8 bools_known;
 
     u32 num_outputs;
 
@@ -134,7 +138,8 @@ struct PicaVSConfigState {
                                    // fields
                                    FIELD_HASH(lighting_disable), FIELD_HASH(lawn),
                                    FIELD_HASH(program_hash), FIELD_HASH(swizzle_hash),
-                                   FIELD_HASH(main_offset), FIELD_HASH(num_outputs),
+                                   FIELD_HASH(main_offset), FIELD_HASH(bools),
+                                   FIELD_HASH(bools_known), FIELD_HASH(num_outputs),
                                    FIELD_HASH(output_map), FIELD_HASH(used_input_vertex_attributes),
                                    FIELD_HASH(input_vertex_attributes), FIELD_HASH(gs_state),
 

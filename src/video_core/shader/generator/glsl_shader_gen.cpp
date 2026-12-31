@@ -318,9 +318,10 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
         return "";
     };
 
-    auto program_source =
-        DecompileProgram(setup.GetProgramCode(), setup.GetSwizzleData(), config.state.main_offset,
-                         get_input_reg, get_output_reg, extra.sanitize_mul);
+    auto program_source = DecompileProgram(
+        setup.GetProgramCode(), setup.GetSwizzleData(), config.state.main_offset, get_input_reg,
+        get_output_reg, extra.sanitize_mul,
+        config.state.bools_known ? std::optional<u32>{config.state.bools} : std::nullopt);
 
     if (program_source.empty()) {
         return "";
@@ -445,7 +446,8 @@ std::string GenerateVertexShader(const ShaderSetup& setup, const PicaVSConfig& c
     }
     out += "\n    exec_shader();\n";
     const auto maps = config.state.gs_state.GetSemanticMaps();
-    const auto set = [&](VSOutputAttributes::Semantic slot, std::string_view op, std::string_view value) {
+    const auto set = [&](VSOutputAttributes::Semantic slot, std::string_view op,
+                         std::string_view value) {
         const auto& map = maps[static_cast<u32>(slot)];
         if (map.attribute_index < config.state.gs_state.gs_output_attributes_count) {
             out += fmt::format("    vs_out_attr{}.{} {} {};\n", map.attribute_index,

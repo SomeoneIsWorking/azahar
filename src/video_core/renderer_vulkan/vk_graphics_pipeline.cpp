@@ -75,45 +75,65 @@ Shader::~Shader() {
 GraphicsPipeline::GraphicsPipeline(const Instance& instance_, RenderManager& renderpass_cache_,
                                    const PipelineInfo& info_, vk::PipelineCache pipeline_cache_,
                                    vk::PipelineLayout layout_, std::array<Shader*, 3> stages_,
-                                   Common::ThreadWorker* worker_)
-    : instance{instance_}, renderpass_cache{renderpass_cache_}, worker{worker_},
+                                   PipelineBuilders& builders_)
+    : instance{instance_}, renderpass_cache{renderpass_cache_}, builders{builders_},
       pipeline_layout{layout_}, pipeline_cache{pipeline_cache_}, info{info_}, stages{stages_} {}
 
 GraphicsPipeline::~GraphicsPipeline() = default;
 
+bool GraphicsPipeline::ShadersDone() const {
+    return std::all_of(stages.begin(), stages.end(),
+                       [](Shader* shader) { return !shader || shader->IsDone(); });
+}
+
+bool GraphicsPipeline::TakeFromDriver() {
+    return instance.IsPipelineCreationCacheControlSupported() && ShadersDone() && Build(true);
+}
+
 bool GraphicsPipeline::TryBuild(bool wait_built) {
     // The pipeline is currently being compiled. We can either wait for it
     // or skip the draw.
-    if (is_pending) {
+    if (is_needed) {
         return wait_built;
     }
 
     // If the shaders haven't been compiled yet, we cannot proceed.
-    const bool shaders_pending = std::any_of(
-        stages.begin(), stages.end(), [](Shader* shader) { return shader && !shader->IsDone(); });
-    if (!wait_built && shaders_pending) {
+    if (!wait_built && !ShadersDone()) {
         return false;
     }
 
-    // Ask the driver if it can give us the pipeline quickly.
-    if (!shaders_pending && instance.IsPipelineCreationCacheControlSupported() && Build(true)) {
+    // Ask the driver if it can give us the pipeline quickly. One that was prepared it did not have.
+    if (!is_prepared && TakeFromDriver()) {
         return true;
     }
 
     // Fallback to (a)synchronous compilation
-    worker->QueueWork([this] {
+    is_needed = true;
+    builders.QueueNeeded([this, need = PipelineBuilders::Need{builders}] {
         if (!claimed.test_and_set()) {
             Build();
         }
     });
-    is_pending = true;
     return wait_built;
+}
+
+void GraphicsPipeline::Prepare() {
+    if (!ShadersDone() || TakeFromDriver()) {
+        return;
+    }
+    is_prepared = true;
+    builders.QueueKnown([this] {
+        if (!claimed.test_and_set()) {
+            Build();
+        }
+    });
 }
 
 void GraphicsPipeline::Finish() {
     if (IsDone()) {
         return;
     }
+    const PipelineBuilders::Need need{builders};
     if (!claimed.test_and_set()) {
         Build();
         return;
@@ -129,8 +149,8 @@ bool GraphicsPipeline::Build(bool fail_on_compile_required) {
     const bool lawn = layout.lawn != 0;
     // A lawn or ivy draw is drawn once an instance of the host's buffer.
     const bool instanced = lawn;
-    const VideoCore::LawnKind lawn_kind = lawn ? VideoCore::LawnKindOf(layout.lawn)
-                                               : VideoCore::LawnKind::Grass;
+    const VideoCore::LawnKind lawn_kind =
+        lawn ? VideoCore::LawnKindOf(layout.lawn) : VideoCore::LawnKind::Grass;
     const bool ivy = lawn && lawn_kind == VideoCore::LawnKind::Ivy;
     std::array<vk::VertexInputBindingDescription, MAX_VERTEX_BINDINGS + 1> bindings;
     for (u32 i = 0; i < layout.binding_count; i++) {

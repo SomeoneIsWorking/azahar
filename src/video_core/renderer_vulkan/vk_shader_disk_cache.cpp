@@ -13,6 +13,7 @@
 #include "video_core/renderer_vulkan/vk_shader_disk_cache.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/shader/generator/glsl_fs_shader_gen.h"
+#include "video_core/shader/generator/glsl_shader_decompiler.h"
 #include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/spv_fs_shader_gen.h"
@@ -78,6 +79,26 @@ void ShaderDiskCache::Init(const std::atomic_bool& stop_loading,
     }
 }
 
+u16 ShaderDiskCache::UsedBools(const Pica::Shader::Generator::PicaVSConfigState& state,
+                               const Pica::ShaderSetup& setup) {
+    u16 values = 0;
+    for (std::size_t i = 0; i < setup.uniforms.b.size(); ++i) {
+        values |= static_cast<u16>(setup.uniforms.b[i] ? 1u << i : 0u);
+    }
+    const BoolsKey key{state.program_hash, state.main_offset, values};
+    if (key == last_bools_key) {
+        return last_bools;
+    }
+    const auto [it, unseen] = used_bools.try_emplace(key);
+    if (unseen) {
+        it->second = values & static_cast<u16>(GLSL::AskedBools(setup.GetProgramCode(),
+                                                                state.main_offset, values));
+    }
+    last_bools_key = key;
+    last_bools = it->second;
+    return last_bools;
+}
+
 std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVertexShader(
     const Pica::RegsInternal& regs, Pica::ShaderSetup& setup, const VertexLayout& layout) {
 
@@ -85,6 +106,8 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseProgrammableVer
 
     // Transfer vertex attributes to the VS config
     config.state.lawn = layout.lawn;
+    config.state.bools = UsedBools(config.state, setup);
+    config.state.bools_known = 1;
     config.state.used_input_vertex_attributes = layout.attribute_count;
     for (u32 i = 0; i < layout.attribute_count; i++) {
         auto& dst = config.state.input_vertex_attributes[i];
@@ -253,7 +276,7 @@ GraphicsPipeline* ShaderDiskCache::GetPipeline(const PipelineInfo& info) {
         }
         it.value() = std::make_unique<GraphicsPipeline>(
             parent.instance, parent.renderpass_cache, info, *parent.driver_pipeline_cache,
-            *parent.pipeline_layout, parent.current_shaders, &parent.pipeline_workers);
+            *parent.pipeline_layout, parent.current_shaders, parent.pipeline_builders);
     }
 
     if (known_graphic_pipelines.emplace(hash).second) {
@@ -1455,9 +1478,9 @@ bool ShaderDiskCache::InitPLCache(const std::atomic_bool& stop_loading,
             auto [it_pl, _] = graphics_pipelines.try_emplace(pl_hash_opt);
             it_pl.value() = std::make_unique<GraphicsPipeline>(
                 parent.instance, parent.renderpass_cache, info, *parent.driver_pipeline_cache,
-                *parent.pipeline_layout, shaders, &parent.pipeline_workers);
+                *parent.pipeline_layout, shaders, parent.pipeline_builders);
 
-            it_pl.value()->TryBuild(false);
+            it_pl.value()->Prepare();
 
             LOG_DEBUG(Render_Vulkan, "    built.");
 
