@@ -466,6 +466,20 @@ std::vector<VAddr> SectionReplay::SectionPages() const {
     return pages;
 }
 
+bool SectionReplay::Mapped(VAddr address, u32 size) const {
+    const auto process = system.Kernel().GetCurrentProcess();
+    if (process == nullptr || size == 0 || address + size < address) {
+        return false;
+    }
+    for (u32 page = address >> Memory::CITRA_PAGE_BITS;
+         page <= (address + size - 1) >> Memory::CITRA_PAGE_BITS; ++page) {
+        if (!system.Memory().IsValidVirtualAddress(*process, page << Memory::CITRA_PAGE_BITS)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void SectionReplay::ReadStart(VAddr address, std::span<u8> out) {
     const auto process = system.Kernel().GetCurrentProcess();
     if (process == nullptr) {

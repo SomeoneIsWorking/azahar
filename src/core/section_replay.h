@@ -109,6 +109,9 @@ public:
     [[nodiscard]] const Census& SectionCensus() const {
         return census;
     }
+    // Whether the process has memory all the way there: a pointer read from freed memory leads
+    // nowhere.
+    [[nodiscard]] bool Mapped(VAddr address, u32 size) const;
     // Reads memory as the section found it.
     void ReadStart(VAddr address, std::span<u8> out);
     // Inside a replay's capture: each page where memory differs from what the real section left.
