@@ -143,7 +143,10 @@ public:
 
 private:
     enum class Hook : u32 { Open, Close, Observe, ObserveLead };
-    static constexpr u64 ReplayTickLimit = 400'000'000;
+    // About 75 ms of the 3DS's processor; a section takes a few million ticks.
+    static constexpr u64 ReplayTickLimit = 20'000'000;
+    // A section that sleeps this often is waiting for another thread, and none runs in a replay.
+    static constexpr u32 ReplaySleepLimit = 32;
 
     void AtSite(ARM_Interface& cpu, Hook hook);
     bool OpenWindow(ARM_Interface& cpu);
@@ -182,6 +185,7 @@ private:
     std::size_t next_lead = 0;
     std::string refusal;
     u64 replay_ticks = 0;
+    u32 replay_sleeps = 0;
 };
 
 } // namespace Core

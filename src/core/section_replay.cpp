@@ -185,8 +185,13 @@ bool SectionReplay::OnSvc(ARM_Interface& cpu, u32 immediate) {
             cpu.SetReg(0, 0);
             return true;
         }
-        // No other thread runs in a replay and its time is held: a sleep only returns.
+        // No other thread runs in a replay and its time is held: a sleep only returns. A loop of
+        // them waits for what another thread does (a file read), so it would never end.
         if (immediate == SleepThread) {
+            if (++replay_sleeps > ReplaySleepLimit) {
+                Stop(cpu, fmt::format("waits for another thread at {:08X} lr {:08X}",
+                                      cpu.GetPC() - 4, cpu.GetReg(14)));
+            }
             return true;
         }
         if (immediate == SendSyncRequest && AnswerFlushDataCache(cpu)) {
@@ -392,6 +397,7 @@ SectionReplay::Result SectionReplay::Replay(std::span<const Input> inputs,
     stopped = false;
     refusal.clear();
     replay_ticks = 0;
+    replay_sleeps = 0;
     leads = leads_;
     next_lead = 0;
     if (!leads.empty()) {
