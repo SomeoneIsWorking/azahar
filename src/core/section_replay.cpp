@@ -496,6 +496,9 @@ void SectionReplay::ReadStart(VAddr address, std::span<u8> out) {
         const u8* saved = host != nullptr ? section->SavedBytes(host) : nullptr;
         if (saved != nullptr) {
             std::memcpy(out.data() + done, saved + offset, amount);
+        } else if (host == nullptr && !Mapped(at, static_cast<u32>(amount))) {
+            // A caller may follow a pointer that was not one yet when the section started.
+            std::fill_n(out.data() + done, amount, u8{0});
         } else {
             system.Memory().ReadBlock(*process, at, out.data() + done, amount);
         }
