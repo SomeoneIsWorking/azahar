@@ -12,6 +12,7 @@
 #include <boost/serialization/vector.hpp>
 #include "common/bit_field.h"
 #include "common/common_types.h"
+#include "common/settings.h"
 #include "common/swap.h"
 #include "core/file_sys/delay_generator.h"
 #include "core/hle/result.h"
@@ -215,6 +216,9 @@ public:
     }
 
     u64 GetOpenDelayNs() {
+        if (Settings::values.instant_files) {
+            return INSTANT_DELAY_NS;
+        }
         if (delay_generator != nullptr) {
             return delay_generator->GetOpenDelayNs();
         }

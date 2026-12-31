@@ -19,6 +19,10 @@ private:                                                                        
 
 namespace FileSys {
 
+// With Settings::values.instant_files. A thread that waits no time at all is never woken
+// (HLERequestContext::SleepClientThread).
+inline constexpr u64 INSTANT_DELAY_NS = 1000;
+
 class DelayGenerator {
 public:
     virtual ~DelayGenerator();

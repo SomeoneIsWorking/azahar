@@ -9,6 +9,7 @@
 #include <memory>
 #include <boost/serialization/unique_ptr.hpp>
 #include "common/common_types.h"
+#include "common/settings.h"
 #include "core/hle/result.h"
 #include "delay_generator.h"
 
@@ -45,6 +46,9 @@ public:
      * @return Nanoseconds for the delay
      */
     u64 GetReadDelayNs(std::size_t length) {
+        if (Settings::values.instant_files) {
+            return INSTANT_DELAY_NS;
+        }
         if (delay_generator != nullptr) {
             return delay_generator->GetReadDelayNs(length);
         }
@@ -54,6 +58,9 @@ public:
     }
 
     u64 GetOpenDelayNs() {
+        if (Settings::values.instant_files) {
+            return INSTANT_DELAY_NS;
+        }
         if (delay_generator != nullptr) {
             return delay_generator->GetOpenDelayNs();
         }
