@@ -156,6 +156,7 @@ private:
     vk::UniquePipelineCache driver_pipeline_cache;
     bool pipelines_unsaved{}; ///< Pipelines were built that the stored driver cache may lack.
     std::chrono::steady_clock::time_point last_pipeline{};
+    std::chrono::steady_clock::time_point first_unsaved{};
     std::atomic_bool saving_pipelines{};
     vk::UniquePipelineLayout pipeline_layout;
     std::size_t num_worker_threads;

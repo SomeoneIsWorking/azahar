@@ -308,8 +308,13 @@ void PipelineCache::SaveDriverPipelineDiskCache() {
 
 void PipelineCache::SaveNewPipelines() {
     using namespace std::chrono_literals;
-    if (!pipelines_unsaved || saving_pipelines ||
-        std::chrono::steady_clock::now() - last_pipeline < 5s) {
+    if (!pipelines_unsaved || saving_pipelines) {
+        return;
+    }
+    // In a pause between new ones, but a slow device's first minutes have none: Android may end
+    // the program at any time after them, and all would be built anew.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_pipeline < 5s && now - first_unsaved < 20s) {
         return;
     }
     LOG_INFO(Render_Vulkan, "Storing the driver's pipeline cache");
@@ -412,8 +417,11 @@ bool PipelineCache::BindPipeline(PipelineInfo& info, bool wait_built) {
 
     GraphicsPipeline* const pipeline = curr_disk_cache->GetPipeline(info);
     if (!pipeline->IsDone()) {
-        pipelines_unsaved = true;
         last_pipeline = std::chrono::steady_clock::now();
+        if (!pipelines_unsaved) {
+            first_unsaved = last_pipeline;
+        }
+        pipelines_unsaved = true;
         if (!pipeline->TryBuild(wait_built)) {
             return false;
         }
