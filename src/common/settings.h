@@ -691,6 +691,8 @@ struct Values {
     // Debugging
     bool record_frame_times;
     std::unordered_map<std::string, bool> lle_modules;
+    // Files open and read at the host's speed, without the console's card's delays.
+    bool instant_files{};
     // Folders beside a title's mods romfs/ (load/mods/<id>/<name>/) layered over it, in order.
     std::vector<std::string> romfs_layers;
     // With any, the custom layout draws these instead of the whole bottom screen; its bottom
