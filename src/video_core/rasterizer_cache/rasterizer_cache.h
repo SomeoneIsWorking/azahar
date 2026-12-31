@@ -1204,7 +1204,14 @@ bool RasterizerCache<T>::UploadCustomSurface(SurfaceId surface_id, SurfaceInterv
 
     surface.flags |= SurfaceFlagBits::Custom;
 
-    const auto upload = [this, level, surface_id, material]() -> bool {
+    const auto upload = [this, level, surface_id, material, addr = surface.addr]() -> bool {
+        // A decode ends some frames later, when the surface may be gone: one in the deletion queue
+        // still has the tick it was dropped at, so the image made here would be deleted at once,
+        // with its first commands not recorded yet.
+        if (const Surface& target = slot_surfaces[surface_id];
+            False(target.flags & SurfaceFlagBits::Registered) || target.addr != addr) {
+            return false;
+        }
         ASSERT_MSG(True(slot_surfaces[surface_id].flags & SurfaceFlagBits::Custom),
                    "Surface is not suitable for custom upload, aborting!");
         if (!slot_surfaces[surface_id].IsCustom()) {
