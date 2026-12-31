@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <iosfwd>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -405,6 +406,14 @@ public:
     std::vector<u8> SaveStateBuffer() const;
 
     bool LoadStateBuffer(std::vector<u8> buffer);
+
+    /// A state as SaveStateBuffer makes it, neither compressed nor held in memory: `out` gets it
+    /// piece by piece. Throws what `out`'s buffer throws.
+    void WriteState(std::ostream& out) const;
+
+    /// Loads what WriteState wrote. False, and nothing changed, when it is another game's or
+    /// revision's; after an exception the system is no longer whole.
+    bool ReadState(std::istream& in);
 
     /// Applies any changes to settings to this core instance.
     void ApplySettings();

@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <istream>
+#include <ostream>
 #include <sstream>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
@@ -244,16 +246,8 @@ void System::LoadState(u32 slot) {
     ia&* this;
 }
 
-std::vector<u8> System::SaveStateBuffer() const {
-    std::ostringstream sstream{std::ios_base::binary};
-    // Serialize
-    oarchive oa{sstream};
-    oa&* this;
-
-    const std::string& str{sstream.str()};
-    const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
-    auto buffer = Common::Compression::CompressDataZSTDDefault(data);
-
+/// The header of a state of the game `title_id` that this build makes now.
+static CSTHeader MakeHeader(u64 title_id) {
     CSTHeader header{};
     header.filetype = header_magic_bytes;
     header.program_id = title_id;
@@ -274,7 +268,41 @@ std::vector<u8> System::SaveStateBuffer() const {
     std::memset(header.build_version.data(), 0, sizeof(header.build_version));
     std::memcpy(header.build_version.data(), build_version.c_str(),
                 std::min(build_version.length(), sizeof(header.build_version) - 1));
+    return header;
+}
 
+/// Whether this build can load a state with `header` into the running game `title_id`.
+static bool IsLoadable(const CSTHeader& header, u64 title_id) {
+    if (header.filetype != header_magic_bytes) {
+        LOG_ERROR(Core, "Invalid save state");
+        return false;
+    }
+
+    if (header.program_id != title_id) {
+        LOG_ERROR(Core, "Save state isn't for the current game");
+        return false;
+    }
+    const std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
+    if (revision != Common::g_scm_rev) {
+        LOG_ERROR(Core,
+                  "Save state file created from a different revision (core: {}, savestate: {})",
+                  Common::g_scm_rev, revision);
+        return false;
+    }
+    return true;
+}
+
+std::vector<u8> System::SaveStateBuffer() const {
+    std::ostringstream sstream{std::ios_base::binary};
+    // Serialize
+    oarchive oa{sstream};
+    oa&* this;
+
+    const std::string& str{sstream.str()};
+    const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
+    auto buffer = Common::Compression::CompressDataZSTDDefault(data);
+
+    const CSTHeader header = MakeHeader(title_id);
     std::vector<u8> result((u8*)&header, (u8*)&header + sizeof(header));
     std::copy(buffer.begin(), buffer.end(), std::back_inserter(result));
 
@@ -290,21 +318,7 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
     }
 
     header = *((CSTHeader*)buffer.data());
-
-    if (header.filetype != header_magic_bytes) {
-        LOG_ERROR(Core, "Invalid save state");
-        return false;
-    }
-
-    if (header.program_id != title_id) {
-        LOG_ERROR(Core, "Save state isn't for the current game");
-        return false;
-    }
-    std::string revision = fmt::format("{:02x}", fmt::join(header.revision, ""));
-    if (revision != Common::g_scm_rev) {
-        LOG_ERROR(Core,
-                  "Save state file created from a different revision (core: {}, savestate: {})",
-                  Common::g_scm_rev, revision);
+    if (!IsLoadable(header, title_id)) {
         return false;
     }
 
@@ -320,6 +334,27 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
     iarchive ia{sstream};
     ia&* this;
 
+    return true;
+}
+
+void System::WriteState(std::ostream& out) const {
+    const CSTHeader header = MakeHeader(title_id);
+    out.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    oarchive oa{out};
+    oa&* this;
+}
+
+bool System::ReadState(std::istream& in) {
+    CSTHeader header{};
+    if (!in.read(reinterpret_cast<char*>(&header), sizeof(header))) {
+        LOG_ERROR(Core, "Save state too small");
+        return false;
+    }
+    if (!IsLoadable(header, title_id)) {
+        return false;
+    }
+    iarchive ia{in};
+    ia&* this;
     return true;
 }
 
