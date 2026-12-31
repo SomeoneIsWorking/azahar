@@ -259,7 +259,9 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFixedGeometrySh
     }
 }
 
-GraphicsPipeline* ShaderDiskCache::GetPipeline(const PipelineInfo& info) {
+GraphicsPipeline* ShaderDiskCache::GetPipeline(const PipelineInfo& drawn) {
+    PipelineInfo info = drawn;
+    info.state = drawn.state.Normalized();
 
     u64 hash = info.Hash();
     u64 optimized_hash = info.state.OptimizedHash(parent.instance);
@@ -1417,7 +1419,11 @@ bool ShaderDiskCache::InitPLCache(const std::atomic_bool& stop_loading,
             }
 
             known_graphic_pipelines.emplace(curr.Id());
-            auto pl_hash_opt = entry->pl_info.OptimizedHash(parent.instance);
+            PipelineInfo info{};
+            info.state = entry->pl_info.Normalized();
+            // An entry stored before the states were normalized stands for the same pipeline.
+            known_graphic_pipelines.emplace(info.Hash());
+            const u64 pl_hash_opt = info.state.OptimizedHash(parent.instance);
 
             if (graphics_pipelines.find(pl_hash_opt) != graphics_pipelines.end()) {
                 // Multiple entries can have the same optimized hash. Skip if that's the case.
@@ -1472,9 +1478,6 @@ bool ShaderDiskCache::InitPLCache(const std::atomic_bool& stop_loading,
 
             // Build the pipeline using the cached pipeline info.
             // The dynamic state can be left default initialized.
-            PipelineInfo info{};
-            info.state = entry->pl_info;
-
             auto [it_pl, _] = graphics_pipelines.try_emplace(pl_hash_opt);
             it_pl.value() = std::make_unique<GraphicsPipeline>(
                 parent.instance, parent.renderpass_cache, info, *parent.driver_pipeline_cache,

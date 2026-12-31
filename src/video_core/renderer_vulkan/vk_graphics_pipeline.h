@@ -327,6 +327,11 @@ struct StaticPipelineInfo {
 
     [[nodiscard]] u64 OptimizedHash(const Instance& instance) const;
 
+    /// The same pipeline with everything that says nothing at its zero: the bindings past the
+    /// layout's count, which earlier draws left there, and the states of what is turned off.
+    /// Without it one pipeline is built and stored under many hashes.
+    [[nodiscard]] StaticPipelineInfo Normalized() const;
+
     static consteval u64 StructHash() {
         constexpr u64 STRUCT_VERSION = 0;
 

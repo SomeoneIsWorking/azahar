@@ -45,6 +45,30 @@ u64 StaticPipelineInfo::OptimizedHash(const Instance& instance) const {
     return info_hash;
 }
 
+StaticPipelineInfo StaticPipelineInfo::Normalized() const {
+    StaticPipelineInfo info = *this;
+    for (u32 i = info.vertex_layout.binding_count; i < MAX_VERTEX_BINDINGS; i++) {
+        info.vertex_layout.bindings[i].value = 0;
+    }
+    if (info.blending.blend_enable) {
+        // Blending and the logic operation exclude each other.
+        info.blending.logic_op = {};
+    } else {
+        info.blending.value = 0;
+    }
+    if (!info.depth_stencil.depth_test_enable) {
+        info.depth_stencil.depth_write_enable.Assign(0);
+        info.depth_stencil.depth_compare_op.Assign({});
+    }
+    if (!info.depth_stencil.stencil_test_enable) {
+        info.depth_stencil.stencil_fail_op.Assign({});
+        info.depth_stencil.stencil_pass_op.Assign({});
+        info.depth_stencil.stencil_depth_fail_op.Assign({});
+        info.depth_stencil.stencil_compare_op.Assign({});
+    }
+    return info;
+}
+
 u16 PipelineInfo::GetFinalColorWriteMask(const Instance& instance) {
     u16 color_write_mask = state.blending.color_write_mask;
     const bool is_logic_op_emulated =
