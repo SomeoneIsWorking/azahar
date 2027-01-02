@@ -4,6 +4,7 @@
 
 #include "video_core/renderer_vulkan/vk_texture_runtime.h"
 
+#include <algorithm>
 #include <limits>
 #include <span>
 #include <string>
@@ -161,7 +162,60 @@ vk::ImageSubresourceRange MakeSubresourceRange(vk::ImageAspectFlags aspect, u32 
 constexpr u64 UPLOAD_BUFFER_SIZE = 512_MiB;
 constexpr u64 DOWNLOAD_BUFFER_SIZE = 16_MiB;
 
+// How long and how much of it the images without a surface are kept.
+constexpr u64 STORE_FRAMES = 120;
+constexpr u64 STORE_SIZE = 96_MiB;
+
 } // Anonymous namespace
+
+Handle::~Handle() {
+    if (store && image) {
+        store->Put(*this);
+    }
+    Destroy();
+}
+
+void ImageStore::Put(Handle& handle) {
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(handle.instance.GetAllocator(), handle.allocation, &info);
+    // Made for the surface's own format, which the next one's need not be.
+    if (handle.framebuffer) {
+        handle.instance.GetDevice().destroyFramebuffer(handle.framebuffer);
+        handle.framebuffer = VK_NULL_HANDLE;
+    }
+    // The store's own images are destroyed for good.
+    handle.store = nullptr;
+    images.push_back(Kept{.handle = std::move(handle), .since = frame, .size = info.size});
+    total += info.size;
+    while (total > STORE_SIZE) {
+        DropOldest();
+    }
+}
+
+bool ImageStore::Take(const ImageKind& kind, Handle& handle) {
+    const auto found = std::ranges::find_if(
+        images, [&kind](const Kept& kept) { return kept.handle.kind == kind; });
+    if (found == images.end()) {
+        return false;
+    }
+    handle = std::move(found->handle);
+    handle.store = this;
+    total -= found->size;
+    images.erase(found);
+    return true;
+}
+
+void ImageStore::TickFrame() {
+    ++frame;
+    while (!images.empty() && frame - images.front().since > STORE_FRAMES) {
+        DropOldest();
+    }
+}
+
+void ImageStore::DropOldest() {
+    total -= images.front().size;
+    images.pop_front();
+}
 
 void Handle::Create(u32 width, u32 height, u32 levels, TextureType type, vk::Format format,
                     vk::ImageUsageFlags usage, vk::ImageCreateFlags flags,
@@ -179,6 +233,20 @@ void Handle::Create(u32 width, u32 height, u32 levels, TextureType type, vk::For
     this->height = height;
     this->levels = levels;
     this->layers = is_cube_map ? 6 : 1;
+    kind = {
+        .width = width,
+        .height = height,
+        .levels = levels,
+        .layers = layers,
+        .format = format,
+        .usage = usage,
+        .flags = flags,
+        .aspect = aspect,
+        .format_list = need_format_list,
+    };
+    if (store && store->Take(ImageKind{kind}, *this)) {
+        return;
+    }
 
     const std::array format_list = {
         vk::Format::eR8G8B8A8Unorm,
@@ -742,7 +810,8 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
                  const VideoCore::SurfaceFlagBits& initial_flag_bits)
     : SurfaceBase{params, initial_flag_bits}, runtime{runtime_}, instance{runtime_.GetInstance()},
       scheduler{runtime_.GetScheduler()}, traits{instance.GetTraits(pixel_format)},
-      handles{Handle(instance), Handle(instance), Handle(instance), Handle(instance)} {
+      handles{Handle(instance, &runtime_.image_store), Handle(instance, &runtime_.image_store),
+              Handle(instance, &runtime_.image_store), Handle(instance, &runtime_.image_store)} {
 
     if (pixel_format == VideoCore::PixelFormat::Invalid || !traits.transfer_support) {
         return;
@@ -816,7 +885,8 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
                  const VideoCore::Material* mat)
     : SurfaceBase{surface}, runtime{runtime_}, instance{runtime_.GetInstance()},
       scheduler{runtime_.GetScheduler()}, traits{instance.GetTraits(mat->format)},
-      handles{Handle(instance), Handle(instance), Handle(instance), Handle(instance)} {
+      handles{Handle(instance, &runtime_.image_store), Handle(instance, &runtime_.image_store),
+              Handle(instance, &runtime_.image_store), Handle(instance, &runtime_.image_store)} {
     if (!traits.transfer_support) {
         return;
     }

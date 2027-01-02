@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <deque>
 #include <span>
 #include "video_core/rasterizer_cache/framebuffer_base.h"
 #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
@@ -43,17 +44,35 @@ enum ViewType {
     Max,
 };
 
-struct Handle {
-    explicit Handle(const Instance& _instance) : instance(_instance) {}
+class ImageStore;
 
-    ~Handle() {
-        Destroy();
-    }
+/// What an image is made with. Images of equal kinds can take each other's place.
+struct ImageKind {
+    u32 width{};
+    u32 height{};
+    u32 levels{};
+    u32 layers{};
+    vk::Format format{};
+    vk::ImageUsageFlags usage{};
+    vk::ImageCreateFlags flags{};
+    vk::ImageAspectFlags aspect{};
+    bool format_list{};
+
+    bool operator==(const ImageKind&) const = default;
+};
+
+struct Handle {
+    explicit Handle(const Instance& _instance, ImageStore* _store = nullptr)
+        : instance(_instance), store(_store) {}
+
+    /// Leaves the image to the store when there is one: by then the GPU must be done with it.
+    ~Handle();
 
     Handle(const Handle& other) = delete;
 
     Handle(Handle&& other) noexcept
-        : instance(other.instance), allocation(std::exchange(other.allocation, VK_NULL_HANDLE)),
+        : instance(other.instance), store(other.store), kind(other.kind),
+          allocation(std::exchange(other.allocation, VK_NULL_HANDLE)),
           image(std::exchange(other.image, VK_NULL_HANDLE)),
           image_views(std::exchange(other.image_views, {})),
           framebuffer(std::exchange(other.framebuffer, VK_NULL_HANDLE)),
@@ -66,6 +85,8 @@ struct Handle {
         if (this == &other)
             return *this;
 
+        store = other.store;
+        kind = other.kind;
         allocation = std::exchange(other.allocation, VK_NULL_HANDLE);
         image = std::exchange(other.image, VK_NULL_HANDLE);
         image_views = std::exchange(other.image_views, {});
@@ -89,6 +110,8 @@ struct Handle {
     }
 
     const Instance& instance;
+    ImageStore* store{};
+    ImageKind kind{};
 
     VmaAllocation allocation{VK_NULL_HANDLE};
     vk::Image image{VK_NULL_HANDLE};
@@ -98,6 +121,37 @@ struct Handle {
     u32 height{};
     u32 levels{};
     u32 layers{};
+};
+
+/**
+ * Images no surface has any more, kept for a while for the next surface of their kind. A game makes
+ * some surfaces anew each frame. Freeing and allocating their memory each time can make the
+ * allocator give a whole block of it back to the system and ask for it again, which takes a phone
+ * tens of milliseconds.
+ */
+class ImageStore {
+public:
+    /// Takes the image out of handle, which is left without one.
+    void Put(Handle& handle);
+
+    /// Gives handle an image of the kind; false when there is none.
+    bool Take(const ImageKind& kind, Handle& handle);
+
+    /// Destroys the images nothing took for a while.
+    void TickFrame();
+
+private:
+    struct Kept {
+        Handle handle;
+        u64 since;
+        u64 size;
+    };
+
+    void DropOldest();
+
+    std::deque<Kept> images;
+    u64 frame{};
+    u64 total{};
 };
 
 /**
@@ -131,6 +185,11 @@ public:
     /// Gets an opaque tick-value used to indicate to the garbage collector what surfaces can be
     /// safely deleted.
     u64 GetResourceFreeTick();
+
+    /// To be called once a frame.
+    void TickFrame() {
+        image_store.TickFrame();
+    }
 
     /// Submits and waits for current GPU work.
     void Finish();
@@ -173,6 +232,7 @@ private:
     StreamBuffer upload_buffer;
     StreamBuffer download_buffer;
     u32 num_swapchain_images;
+    ImageStore image_store;
 };
 
 class Surface : public VideoCore::SurfaceBase {
